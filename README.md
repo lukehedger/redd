@@ -48,7 +48,7 @@ The built-in set lives in [`criteria/default.toml`](criteria/default.toml) and c
 
 | Check | Measures |
 |---|---|
-| `arch.functional_core` | Share of `core/` or `domain/` source files that do no I/O |
+| `arch.functional_core` | Share of `core/`, `domain/` or `engine/` source files that do no I/O, including `await` |
 | `arch.nondeterminism` | Share of core files that read a clock, randomness or an ID generator |
 | `arch.outward_imports` | Share of core files that import first-party code from outside the core, resolving tsconfig aliases |
 | `docs.architecture` | `ARCHITECTURE.md` at the root or in `docs/` |
@@ -58,7 +58,7 @@ The built-in set lives in [`criteria/default.toml`](criteria/default.toml) and c
 | `lint.suppressions` | Share of source files with inline lint or type-check suppressions |
 | `test.present` | Automated tests exist |
 | `test.property` | Property-based tests are used (0.5 if only declared) |
-| `test.mutation` | CI runs mutation tests (0.5 if only configured or run locally) |
+| `test.mutation` | A mutation tool is configured or run by CI or a task file |
 | `test.retries` | Tests or test config retry failing tests |
 | `tasks.verify` | A root verify command that runs lint and tests (0.5 if only one) |
 | `ci.verify` | CI runs tests on pull requests (0.5 if only one of the two) |

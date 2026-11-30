@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::arch::{core_code, core_component, core_sources, go_imports};
+use super::arch::{CORE_DIRS, core_code, core_component, core_sources, go_imports};
 use super::lexer::{Lang, strip};
 use super::{Evidence, Outcome};
 use crate::core::criteria::Criterion;
@@ -201,6 +201,12 @@ fn join(dir: &str, rel: &str) -> String {
     }
 }
 
+/// Whether `path` is in this core or in another core directory, such as an
+/// `engine/` beside a `core/`. Cores may import each other.
+fn in_core(path: &str, root: &str) -> bool {
+    is_within(path, root) || core_component(path).is_some()
+}
+
 fn is_within(path: &str, dir: &str) -> bool {
     dir.is_empty() || path == dir || path.starts_with(&format!("{dir}/"))
 }
@@ -265,15 +271,15 @@ fn js_outward(f: &File, code: &str, root: &str, repo: &Repo) -> Option<usize> {
         .max_by_key(|t| t.dir.len());
     let outward = |spec: &str| -> bool {
         if spec.starts_with('.') {
-            return !is_within(&normalize(&join(dir, spec)), root);
+            return !in_core(&normalize(&join(dir, spec)), root);
         }
         if let Some(target) = ts.and_then(|t| t.resolve(spec, repo.s)) {
-            return !is_within(&target, root);
+            return !in_core(&target, root);
         }
         repo.npm.iter().any(|(name, pkg_dir)| {
             (spec == name || spec.starts_with(&format!("{name}/")))
                 && Some(pkg_dir) != own
-                && !is_within(pkg_dir, root)
+                && !in_core(pkg_dir, root)
         })
     };
     code.lines()
@@ -342,22 +348,27 @@ fn rust_outward(f: &File, code: &str, root: &str, repo: &Repo) -> Option<usize> 
     let sibling_crates: Vec<Regex> = repo
         .crates
         .iter()
-        .filter(|(_, d)| Some(*d) != own_crate && !is_within(d, root))
+        .filter(|(_, d)| Some(*d) != own_crate && !in_core(d, root))
         .filter_map(|(name, _)| Regex::new(&format!(r"(?:^|[^\w:]){}::", regex::escape(name))).ok())
         .collect();
 
     let crate_outward = |path: &str| -> bool {
         let Some(module) = &module else { return false };
         let segs: Vec<&str> = path.split("::").collect();
-        segs.len() < module.len() || segs.iter().zip(module).any(|(a, b)| a != b)
+        let into_own = segs.len() >= module.len() && segs.iter().zip(module).all(|(a, b)| a == b);
+        // A sibling core module, such as `crate::engine` beside `crate::core`.
+        let into_sibling = segs.len() >= module.len()
+            && segs[..module.len() - 1]
+                .iter()
+                .zip(module)
+                .all(|(a, b)| a == b)
+            && CORE_DIRS.contains(&segs[module.len() - 1]);
+        !into_own && !into_sibling
     };
     let super_outward = |levels: usize, path: &str| -> bool {
         match levels.cmp(&(depth + 1)) {
             std::cmp::Ordering::Less => false,
-            std::cmp::Ordering::Equal => {
-                let core_name = root.rsplit('/').next().unwrap_or(root);
-                first_segment(path) != core_name
-            }
+            std::cmp::Ordering::Equal => !CORE_DIRS.contains(&first_segment(path)),
             std::cmp::Ordering::Greater => true,
         }
     };
@@ -427,7 +438,7 @@ fn python_outward(f: &File, code: &str, root: &str, repo: &Repo) -> Option<usize
                 }
                 let up = "../".repeat(dots - 1);
                 let target = normalize(&join(dir, &format!("{up}{}", m[2].replace('.', "/"))));
-                return !is_within(&target, root);
+                return !in_core(&target, root);
             }
             PY_IMPORT
                 .captures(l)
@@ -451,7 +462,9 @@ fn go_outward(f: &File, code: &str, root: &str, repo: &Repo) -> Option<usize> {
     let core_path = join(&module, rel);
     go_imports(code)
         .into_iter()
-        .find(|(_, p)| is_within(p, &module) && !is_within(p, &core_path))
+        .find(|(_, p)| {
+            is_within(p, &module) && !is_within(p, &core_path) && core_component(p).is_none()
+        })
         .map(|(l, _)| l)
 }
 
@@ -771,5 +784,32 @@ mod tests {
             outward(&[("src/app.ts", "import x from '../y';\n")]).result,
             None
         );
+    }
+
+    #[test]
+    fn sibling_core_directories_may_import_each_other() {
+        let o = outward(&[
+            (
+                "packages/orders/core/index.ts",
+                "export type Command = { id: string };\n",
+            ),
+            (
+                "packages/orders/engine/decider.ts",
+                "import type { Command } from '../core';\nimport { db } from '../shell/db';\n",
+            ),
+        ]);
+        assert_eq!(
+            o.evidence,
+            vec![Evidence::at("packages/orders/engine/decider.ts", 2)]
+        );
+
+        let o = outward(&[
+            ("src/lib.rs", ""),
+            (
+                "src/engine/mod.rs",
+                "use crate::core::Command;\nuse super::core::Event;\nuse crate::shell::db;\n",
+            ),
+        ]);
+        assert_eq!(o.evidence, vec![Evidence::at("src/engine/mod.rs", 3)]);
     }
 }

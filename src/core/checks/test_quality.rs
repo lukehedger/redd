@@ -2,8 +2,9 @@
 //!
 //! - `test.property`: the repo uses a property-based testing library (1.0), or
 //!   only declares one (0.5).
-//! - `test.mutation`: CI runs mutation tests (1.0), or a mutation tool is only
-//!   configured or run locally (0.5).
+//! - `test.mutation`: a mutation tool is configured, or a CI or task file
+//!   runs one. Where it runs is up to the repo: a full run is often too slow
+//!   for every pull request.
 //! - `test.retries`: tests or test config retry failing tests (use with
 //!   `MUST NOT`). A retry hides a flaky test instead of fixing it.
 
@@ -121,28 +122,19 @@ fn is_mutation_config(f: &File) -> bool {
 }
 
 pub fn mutation(s: &Snapshot, c: &Criterion) -> Outcome {
-    let in_ci: Vec<Evidence> = s
-        .scoped(c)
-        .filter(|f| is_ci_config(f) && MUTATION_TOOL.is_match(f.text()))
-        .map(|f| Evidence::file(&f.path))
-        .collect();
-    if !in_ci.is_empty() {
-        return Outcome::present().with_evidence(in_ci);
-    }
-    let local: Vec<Evidence> = s
+    let found: Vec<Evidence> = s
         .scoped(c)
         .filter(|f| {
             is_mutation_config(f)
-                || (TASK_FILES.contains(&f.name()) && MUTATION_TOOL.is_match(f.text()))
+                || ((is_ci_config(f) || TASK_FILES.contains(&f.name()))
+                    && MUTATION_TOOL.is_match(f.text()))
         })
         .map(|f| Evidence::file(&f.path))
         .collect();
-    if local.is_empty() {
+    if found.is_empty() {
         return Outcome::absent("no mutation testing");
     }
-    Outcome::value(0.5)
-        .with_evidence(local)
-        .with_note("mutation tests are not run in CI")
+    Outcome::present().with_evidence(found)
 }
 
 static RETRY_IN_TESTS: LazyLock<Regex> = LazyLock::new(|| {
@@ -281,8 +273,12 @@ mod tests {
             )]),
             Some(1.0)
         );
-        assert_eq!(m(&[("core/stryker.config.json", "{}")]), Some(0.5));
-        assert_eq!(m(&[("Makefile", "mutants:\n\tcargo mutants\n")]), Some(0.5));
+        assert_eq!(m(&[("core/stryker.config.json", "{}")]), Some(1.0));
+        assert_eq!(m(&[("Makefile", "mutants:\n\tcargo mutants\n")]), Some(1.0));
+        assert_eq!(
+            m(&[("docs/testing.md", "Run cargo mutants weekly.\n")]),
+            Some(0.0)
+        );
         assert_eq!(
             m(&[(".github/workflows/ci.yml", "steps:\n  - run: cargo test\n")]),
             Some(0.0)

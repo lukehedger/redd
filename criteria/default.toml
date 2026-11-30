@@ -13,11 +13,11 @@
 id        = "arch.functional-core"
 level     = "MUST"
 title     = "Imperative shell / functional core"
-statement = "Application MUST use the imperative shell/functional core pattern. All business logic and invariants live in the core, and the core does no I/O."
+statement = "Application MUST use the imperative shell/functional core pattern. All business logic and invariants live in the core, and the core does no I/O, directly or by awaiting an injected port."
 rationale = "Agents can change pure code and test it without side effects."
 check     = "arch.functional_core"
 applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,svelte,astro}"]
-fix       = "Put business logic in a core/ (or domain/) module and move I/O out of it into shell adapters. In a frontend app, move pure logic out of components, hooks and src/lib into src/core/."
+fix       = "Put business logic in a core/, domain/ or engine/ module and move I/O out of it into shell adapters. Load state in the shell and pass it to the core, rather than having the core await a store. In a frontend app, move pure logic out of components, hooks and src/lib into src/core/."
 
 [[criterion]]
 id        = "arch.deterministic-core"
@@ -109,11 +109,11 @@ fix       = "Add a property test per invariant with proptest, fast-check, hypoth
 [[criterion]]
 id        = "test.mutation"
 level     = "SHOULD"
-title     = "Mutation tests in CI"
-statement = "CI SHOULD run mutation tests on the core."
+title     = "Mutation tests"
+statement = "The repo SHOULD run mutation tests on the core."
 rationale = "Mutation tests prove the tests fail when behaviour changes, so an agent cannot pass by weakening them."
 check     = "test.mutation"
-fix       = "Run cargo-mutants, Stryker or mutmut in CI, at least on the changed code."
+fix       = "Configure cargo-mutants, Stryker or mutmut, and add a task such as `make mutants` that runs it."
 
 [[criterion]]
 id        = "test.no-retries"

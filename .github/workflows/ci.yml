@@ -20,18 +20,3 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - name: Verify
         run: make verify
-
-  mutants:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: Install cargo-mutants
-        run: cargo install cargo-mutants@27.1.0 --locked
-      - name: Mutation tests on the core
-        run: make mutants

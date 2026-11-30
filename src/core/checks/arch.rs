@@ -14,10 +14,14 @@ use super::{Evidence, Outcome};
 use crate::core::criteria::Criterion;
 use crate::core::snapshot::{File, Snapshot};
 
-/// Directory or file stems that mark the functional core.
-pub const CORE_NAMES: &[&str] = &["core", "domain"];
+/// Directories that hold the functional core.
+pub const CORE_DIRS: &[&str] = &["core", "domain", "engine"];
 
-/// Directories whose `core/` or `domain/` folder is part of the UI, such as
+/// File stems that mark a single-file core, such as `src/domain.py`. A file
+/// called `engine` is too often a search or template engine to count.
+const CORE_STEMS: &[&str] = &["core", "domain"];
+
+/// Directories whose core folder is part of the UI, such as
 /// `src/components/core/Button.tsx`, not the functional core.
 const UI_DIRS: &[&str] = &[
     "components",
@@ -36,6 +40,7 @@ static RUST_IO: LazyLock<Regex> = LazyLock::new(|| {
         r"|\b(?:println|eprintln|print|eprint|dbg)!",
         r"|\b(?:reqwest|hyper|sqlx|diesel)::",
         r"|\bFile::(?:open|create)\b",
+        r"|\.await\b|\basync\s+(?:fn|move\b|\{)",
     ))
     .unwrap()
 });
@@ -53,6 +58,7 @@ static JS_IO: LazyLock<Regex> = LazyLock::new(|| {
         r"|\bconsole\.\w+\s*\(",
         r"|\b(?:localStorage|sessionStorage|document|window|navigator)\.",
         r"|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bDeno\.\w+|\bBun\.(?:file|write|spawn|serve)\b",
+        r"|\bawait\b|\basync\s+(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)|\basync\s+[A-Za-z_$][\w$]*\s*\(",
     ))
     .unwrap()
 });
@@ -62,6 +68,7 @@ static PY_IO: LazyLock<Regex> = LazyLock::new(|| {
         r"^\s*(?:import|from)\s+(?:os|sys|subprocess|socket|shutil|requests|httpx|urllib|urllib3|http|aiohttp",
         r"|sqlite3|pathlib|io|tempfile|glob|psycopg|psycopg2|asyncpg|boto3|redis|pymongo|sqlalchemy)\b",
         r"|(?:^|[^.\w])(?:open|print|input)\s*\(",
+        r"|\bawait\b|\basync\s+(?:def|with|for)\b",
     ))
     .unwrap()
 });
@@ -174,7 +181,8 @@ pub fn core_sources<'a>(
 }
 
 pub fn functional_core(s: &Snapshot, c: &Criterion) -> Outcome {
-    let no_core = Outcome::absent("no core module (expected a core/ or domain/ directory)");
+    let no_core =
+        Outcome::absent("no core module (expected a core/, domain/ or engine/ directory)");
     let core = match core_sources(s, c, no_core) {
         Ok(core) => core,
         Err(o) => return o,
@@ -213,19 +221,19 @@ fn hits(files: &[(&File, Lang)], rule: &Rule) -> Vec<Evidence> {
         .collect()
 }
 
-/// Index of the path component that names the core: a `core/` or `domain/`
-/// directory, or a `core.*` or `domain.*` file. A core name under a UI
+/// Index of the path component that names the core: a core directory,
+/// or a `core.*` or `domain.*` file. A core name under a UI
 /// directory names a group of components instead, so it does not count.
 pub fn core_component(path: &str) -> Option<usize> {
     let parts: Vec<&str> = path.split('/').collect();
     let last = parts.len() - 1;
     (0..parts.len()).find(|&i| {
-        let name = if i == last {
-            parts[i].split('.').next().unwrap_or("")
+        let core = if i == last {
+            CORE_STEMS.contains(&parts[i].split('.').next().unwrap_or(""))
         } else {
-            parts[i]
+            CORE_DIRS.contains(&parts[i])
         };
-        CORE_NAMES.contains(&name) && !parts[..i].iter().any(|d| UI_DIRS.contains(d))
+        core && !parts[..i].iter().any(|d| UI_DIRS.contains(d))
     })
 }
 
@@ -532,7 +540,7 @@ mod tests {
         assert_eq!(o.result, Some(0.0));
         assert_eq!(
             o.note.as_deref(),
-            Some("no core module (expected a core/ or domain/ directory)")
+            Some("no core module (expected a core/, domain/ or engine/ directory)")
         );
     }
 
@@ -547,5 +555,68 @@ mod tests {
             ],
         );
         assert_eq!(o.result, Some(1.0));
+    }
+
+    #[test]
+    fn engine_directories_are_core_but_engine_files_are_not() {
+        assert!(is_core(&File::new("packages/orders/engine/decider.ts", "")));
+        assert!(!is_core(&File::new("src/search/engine.ts", "")));
+        assert!(is_core(&File::new("src/domain.py", "")));
+    }
+
+    #[test]
+    fn awaiting_in_the_core_is_io() {
+        let io = first_io_line;
+        assert_eq!(io("const e = await store.all(id);\n", Lang::Js), Some(1));
+        assert_eq!(
+            io("export const f = async (id: string) => id;\n", Lang::Js),
+            Some(1)
+        );
+        assert_eq!(io("export async function f() {}\n", Lang::Js), Some(1));
+        assert_eq!(
+            io("const log = { async all(id) { return []; } };\n", Lang::Js),
+            Some(1)
+        );
+        assert_eq!(
+            io(
+                "export type OrderStore = { all: (id: string) => Promise<Entry[]> };\n",
+                Lang::Js
+            ),
+            None
+        );
+        assert_eq!(
+            io("async def decide(cmd):\n    pass\n", Lang::Python),
+            Some(1)
+        );
+        assert_eq!(io("def f():\n    x = await g()\n", Lang::Python), Some(2));
+        assert_eq!(
+            io("fn f() {\n    store.load().await;\n}\n", Lang::Rust),
+            Some(2)
+        );
+        assert_eq!(io("pub async fn decide() {}\n", Lang::Rust), Some(1));
+        assert_eq!(io("fn asynchronous() {}\n", Lang::Rust), None);
+    }
+
+    #[test]
+    fn an_engine_that_awaits_a_port_fails_the_core() {
+        let o = run(
+            "arch.functional_core",
+            APPLIES,
+            &[
+                (
+                    "packages/orders/core/store.ts",
+                    "export type OrderStore = { all: (id: string) => Promise<string[]> };\n",
+                ),
+                (
+                    "packages/orders/engine/index.ts",
+                    "export const engine = (log: OrderStore) => ({\n  history: async (id: string) => log.all(id),\n});\n",
+                ),
+            ],
+        );
+        assert_eq!(o.result, Some(0.5));
+        assert_eq!(
+            o.evidence,
+            vec![Evidence::at("packages/orders/engine/index.ts", 2)]
+        );
     }
 }

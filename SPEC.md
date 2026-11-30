@@ -34,7 +34,7 @@ An agent can work unsupervised only when it can check its own work and get the s
 
 | Criterion | Level | Passes when |
 |---|---|---|
-| `arch.functional-core` | MUST | A `core/` or `domain/` module exists and does no I/O. A `core/` folder under a UI folder such as `components/` is a group of components, not the core. |
+| `arch.functional-core` | MUST | A `core/`, `domain/` or `engine/` module exists and does no I/O. Awaiting anything counts as I/O, since a pure core has nothing to wait on. A `core/` folder under a UI folder such as `components/` is a group of components, not the core. |
 | `arch.deterministic-core` | MUST NOT | The core reads a clock, a random source or an ID generator. |
 | `arch.core-independent` | MUST NOT | The core imports first-party code from outside the core, including through tsconfig `paths` and `baseUrl` aliases. |
 | `docs.architecture` | MUST | `ARCHITECTURE.md` exists. |
@@ -44,7 +44,7 @@ An agent can work unsupervised only when it can check its own work and get the s
 | `lint.no-suppressions` | MUST NOT | Source files switch off the linter or type checker inline. |
 | `test.present` | MUST | Automated tests exist. |
 | `test.property` | SHOULD | Property-based tests exist. |
-| `test.mutation` | SHOULD | CI runs mutation tests. |
+| `test.mutation` | SHOULD | A mutation tool is configured or run by CI or a task file. |
 | `test.no-retries` | MUST NOT | Tests or test config retry failing tests. |
 | `verify.one-command` | MUST | One root command, such as `make verify`, runs lint and tests. |
 | `ci.verify` | MUST | CI runs the tests on every pull request. |
