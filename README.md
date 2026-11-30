@@ -50,7 +50,7 @@ The built-in set lives in [`criteria/default.toml`](criteria/default.toml) and c
 |---|---|
 | `arch.functional_core` | Share of `core/` or `domain/` source files that do no I/O |
 | `arch.nondeterminism` | Share of core files that read a clock, randomness or an ID generator |
-| `arch.outward_imports` | Share of core files that import first-party code from outside the core |
+| `arch.outward_imports` | Share of core files that import first-party code from outside the core, resolving tsconfig aliases |
 | `docs.architecture` | `ARCHITECTURE.md` at the root or in `docs/` |
 | `docs.domain` | `DOMAIN.md` at the root or in `docs/` |
 | `docs.drift` | Share of code references in those docs that still resolve |

@@ -11,8 +11,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::arch::{CORE_NAMES, core_code, core_sources, go_imports};
-use super::lexer::Lang;
+use super::arch::{core_code, core_component, core_sources, go_imports};
+use super::lexer::{Lang, strip};
 use super::{Evidence, Outcome};
 use crate::core::criteria::Criterion;
 use crate::core::snapshot::{File, Snapshot};
@@ -31,6 +31,7 @@ static PY_IMPORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)").unwrap());
 static CARGO_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?m)^\s*name\s*=\s*"([^"]+)""#).unwrap());
+static TRAILING_COMMA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r",(\s*[}\]])").unwrap());
 static GO_MODULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^\s*module\s+(\S+)").unwrap());
 
@@ -61,13 +62,104 @@ struct Repo<'a> {
     npm: BTreeMap<String, String>,
     /// Crate name (as written in paths) → its directory.
     crates: BTreeMap<String, String>,
+    /// Module resolution from tsconfig and jsconfig files.
+    ts: Vec<TsPaths>,
+}
+
+/// Module resolution settings from one tsconfig or jsconfig file.
+#[derive(Debug, PartialEq, Eq)]
+struct TsPaths {
+    /// Directory of the config file.
+    dir: String,
+    /// `compilerOptions.baseUrl`, resolved against `dir`.
+    base_url: Option<String>,
+    /// `compilerOptions.paths`: each pattern with its first target.
+    paths: Vec<(String, String)>,
+}
+
+fn is_ts_config(f: &File) -> bool {
+    let name = f.name();
+    (name.starts_with("tsconfig") || name.starts_with("jsconfig")) && name.ends_with(".json")
+}
+
+/// Reads a tsconfig, which is JSON with comments and trailing commas.
+fn ts_paths(f: &File) -> Option<TsPaths> {
+    let json = strip(f.text(), Lang::Js);
+    let json = TRAILING_COMMA.replace_all(&json, "$1");
+    let v: serde_json::Value = serde_json::from_str(&json).ok()?;
+    let opts = v.get("compilerOptions")?;
+    let dir = parent(&f.path).to_string();
+    let base_url = opts
+        .get("baseUrl")
+        .and_then(|b| b.as_str())
+        .map(|b| normalize(&join(&dir, b)));
+    let paths: Vec<(String, String)> = opts
+        .get("paths")
+        .and_then(|p| p.as_object())
+        .map(|o| {
+            o.iter()
+                .filter_map(|(pattern, targets)| {
+                    let first = targets.as_array()?.first()?.as_str()?;
+                    Some((pattern.clone(), first.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (base_url.is_some() || !paths.is_empty()).then_some(TsPaths {
+        dir,
+        base_url,
+        paths,
+    })
+}
+
+/// Extensions a module specifier may leave off.
+const JS_RESOLVE_EXTS: &[&str] = &[
+    "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte", "astro", "json",
+];
+
+/// Whether a resolved module path names a file or directory in the repo.
+fn resolves_in(s: &Snapshot, path: &str) -> bool {
+    s.exists(path)
+        || s.under(path).next().is_some()
+        || JS_RESOLVE_EXTS
+            .iter()
+            .any(|e| s.exists(&format!("{path}.{e}")))
+}
+
+impl TsPaths {
+    /// The repo path an aliased specifier resolves to. A `paths` pattern
+    /// wins over `baseUrl`, and the longest matching prefix wins among
+    /// patterns, as in TypeScript.
+    fn resolve(&self, spec: &str, s: &Snapshot) -> Option<String> {
+        let base = self.base_url.as_deref().unwrap_or(&self.dir);
+        let matched = self
+            .paths
+            .iter()
+            .filter_map(|(pattern, target)| match pattern.strip_suffix('*') {
+                Some(prefix) => spec
+                    .strip_prefix(prefix)
+                    .map(|rest| (prefix.len(), target.replacen('*', rest, 1))),
+                None => (spec == pattern).then(|| (pattern.len(), target.clone())),
+            })
+            .max_by_key(|(len, _)| *len);
+        if let Some((_, target)) = matched {
+            return Some(normalize(&join(base, &target)));
+        }
+        let candidate = normalize(&join(self.base_url.as_deref()?, spec));
+        resolves_in(s, &candidate).then_some(candidate)
+    }
 }
 
 impl<'a> Repo<'a> {
     fn read(s: &'a Snapshot) -> Self {
         let mut npm = BTreeMap::new();
         let mut crates = BTreeMap::new();
+        let mut ts = Vec::new();
         for f in s.files() {
+            if is_ts_config(f) {
+                ts.extend(ts_paths(f));
+                continue;
+            }
             let dir = parent(&f.path).to_string();
             match f.name() {
                 "package.json" => {
@@ -86,7 +178,7 @@ impl<'a> Repo<'a> {
                 _ => {}
             }
         }
-        Repo { s, npm, crates }
+        Repo { s, npm, crates, ts }
     }
 }
 
@@ -137,19 +229,20 @@ fn normalize(path: &str) -> String {
 /// `src/core/a/b.ts`, and `src/domain` for `src/domain.py`.
 fn core_root(f: &File) -> String {
     let parts: Vec<&str> = f.path.split('/').collect();
-    let dirs = &parts[..parts.len() - 1];
-    if let Some(i) = dirs.iter().position(|d| CORE_NAMES.contains(d)) {
-        return dirs[..=i].join("/");
+    match core_component(&f.path) {
+        Some(i) if i < parts.len() - 1 => parts[..=i].join("/"),
+        _ => {
+            let stem = f.name().split('.').next().unwrap_or("");
+            join(parent(&f.path), stem)
+        }
     }
-    let stem = f.name().split('.').next().unwrap_or("");
-    join(parent(&f.path), stem)
 }
 
 fn first_outward(f: &File, lang: Lang, repo: &Repo) -> Option<usize> {
     let code = core_code(f.text(), lang);
     let root = core_root(f);
     match lang {
-        Lang::Js => js_outward(f, &code, &root, repo),
+        Lang::Js | Lang::Markup => js_outward(f, &code, &root, repo),
         Lang::Rust => rust_outward(f, &code, &root, repo),
         Lang::Python => python_outward(f, &code, &root, repo),
         Lang::Go => go_outward(f, &code, &root, repo),
@@ -164,9 +257,18 @@ fn js_outward(f: &File, code: &str, root: &str, repo: &Repo) -> Option<usize> {
         .values()
         .filter(|d| is_within(&f.path, d))
         .max_by_key(|d| d.len());
+    // The nearest config that covers the file decides how aliases resolve.
+    let ts = repo
+        .ts
+        .iter()
+        .filter(|t| is_within(&f.path, &t.dir))
+        .max_by_key(|t| t.dir.len());
     let outward = |spec: &str| -> bool {
         if spec.starts_with('.') {
             return !is_within(&normalize(&join(dir, spec)), root);
+        }
+        if let Some(target) = ts.and_then(|t| t.resolve(spec, repo.s)) {
+            return !is_within(&target, root);
         }
         repo.npm.iter().any(|(name, pkg_dir)| {
             (spec == name || spec.starts_with(&format!("{name}/")))
@@ -397,6 +499,105 @@ mod tests {
     }
 
     #[test]
+    fn js_tsconfig_path_aliases() {
+        let tsconfig = r##"{
+  // Comments and trailing commas are allowed.
+  "compilerOptions": {
+    /* Bundler mode */
+    "strict": true,
+    "paths": { "@/*": ["./src/*"], "#db": ["./src/shell/db.ts"], },
+  },
+}"##;
+        let o = outward(&[
+            ("tsconfig.json", tsconfig),
+            (
+                "src/core/a.ts",
+                "import { m } from '@/core/money';\nimport { db } from '@/shell/db';\n",
+            ),
+            ("src/core/b.ts", "import { db } from '#db';\n"),
+            ("src/core/c.ts", "import { z } from 'zod';\n"),
+            ("src/core/money.ts", "export const m = 1;\n"),
+        ]);
+        assert_eq!(
+            o.evidence,
+            vec![
+                Evidence::at("src/core/a.ts", 2),
+                Evidence::at("src/core/b.ts", 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn js_base_url_and_nearest_config() {
+        let o = outward(&[
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"~/*":["./nope/*"]}}}"#,
+            ),
+            (
+                "apps/web/tsconfig.json",
+                r#"{"compilerOptions":{"baseUrl":"src"}}"#,
+            ),
+            (
+                "apps/web/src/core/a.ts",
+                "import { x } from 'core/x';\nimport { s } from 'shell/session';\nimport { r } from 'react';\n",
+            ),
+            ("apps/web/src/core/x.ts", "export const x = 1;\n"),
+            ("apps/web/src/shell/session.tsx", "export const s = 1;\n"),
+        ]);
+        assert_eq!(o.evidence, vec![Evidence::at("apps/web/src/core/a.ts", 2)]);
+    }
+
+    #[test]
+    fn js_base_url_resolves_only_repo_paths() {
+        let o = outward(&[
+            ("tsconfig.json", r#"{"compilerOptions":{"baseUrl":"src"}}"#),
+            ("src/core/a.ts", "import { r } from 'react';\n"),
+            ("src/core/b.ts", "import { s } from 'shell';\n"),
+            ("src/shell/index.ts", "export const s = 1;\n"),
+        ]);
+        assert_eq!(o.evidence, vec![Evidence::at("src/core/b.ts", 1)]);
+    }
+
+    #[test]
+    fn ts_config_parsing() {
+        let f = File::new(
+            "web/tsconfig.app.json",
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+        );
+        assert_eq!(
+            ts_paths(&f),
+            Some(TsPaths {
+                dir: "web".into(),
+                base_url: Some("web".into()),
+                paths: vec![("@/*".into(), "src/*".into())],
+            })
+        );
+        assert_eq!(
+            ts_paths(&File::new(
+                "tsconfig.json",
+                r#"{"compilerOptions":{"strict":true}}"#
+            )),
+            None
+        );
+        assert_eq!(ts_paths(&File::new("tsconfig.json", "not json")), None);
+        assert!(is_ts_config(&File::new("a/jsconfig.json", "")));
+        assert!(!is_ts_config(&File::new("tsconfig.ts", "")));
+        let longest = TsPaths {
+            dir: String::new(),
+            base_url: None,
+            paths: vec![
+                ("@/*".into(), "src/*".into()),
+                ("@/core/*".into(), "lib/core/*".into()),
+            ],
+        };
+        let s = Snapshot::default();
+        assert_eq!(longest.resolve("@/core/x", &s), Some("lib/core/x".into()));
+        assert_eq!(longest.resolve("@/ui/x", &s), Some("src/ui/x".into()));
+        assert_eq!(longest.resolve("react", &s), None);
+    }
+
+    #[test]
     fn rust_crate_and_super_paths() {
         let base = [
             ("src/lib.rs", "pub mod core;\npub mod shell;\n"),
@@ -406,7 +607,7 @@ mod tests {
             ),
             (
                 "src/core/checks/arch.rs",
-                "use super::lexer::Lang;\nuse super::super::snapshot::File;\nuse crate::{core::a, shell::b};\n",
+                "use super::lexer::{Lang, strip};\nuse super::super::snapshot::File;\nuse crate::{core::a, shell::b};\n",
             ),
             (
                 "src/core/checks/lexer.rs",
@@ -483,6 +684,85 @@ mod tests {
             ),
         ]);
         assert_eq!(o.evidence, vec![Evidence::at("internal/core/order.go", 5)]);
+    }
+
+    #[test]
+    fn cargo_package_names() {
+        let toml = "[workspace]\nmembers = []\n\n[package]\nname = \"app-core\"\n\n[dependencies]\nname = \"other\"\n";
+        assert_eq!(cargo_package_name(toml).as_deref(), Some("app-core"));
+        assert_eq!(cargo_package_name("[workspace]\nname = \"x\"\n"), None);
+    }
+
+    #[test]
+    fn stem_core_root() {
+        let o = outward(&[(
+            "src/domain.ts",
+            "import { m } from './domain/money';\nimport { u } from './util';\n",
+        )]);
+        assert_eq!(o.evidence, vec![Evidence::at("src/domain.ts", 2)]);
+    }
+
+    #[test]
+    fn rust_nested_core_module_in_a_binary_crate() {
+        let o = outward(&[
+            ("src/main.rs", "mod app;\n"),
+            (
+                "src/app/core/a.rs",
+                "use crate::app::core::b;\nuse crate::app::core;\n",
+            ),
+            ("src/app/core/b.rs", "use crate::app;\n"),
+            ("src/app/core/c.rs", "use crate::app::shell::x;\n"),
+        ]);
+        assert_eq!(
+            o.evidence,
+            vec![
+                Evidence::at("src/app/core/b.rs", 1),
+                Evidence::at("src/app/core/c.rs", 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_core_without_a_crate_root() {
+        let o = outward(&[(
+            "src/core/a.rs",
+            "use crate::core::b;\nuse crate::shell::x;\n",
+        )]);
+        assert_eq!(o.evidence, vec![Evidence::at("src/core/a.rs", 2)]);
+    }
+
+    #[test]
+    fn rust_super_paths_from_mod_files_and_back_into_the_core() {
+        let o = outward(&[
+            ("src/lib.rs", ""),
+            (
+                "src/core/checks/mod.rs",
+                "use super::lexer;\nuse super::super::shell::render;\n",
+            ),
+            ("src/core/a.rs", "use super::super::core::b;\n"),
+        ]);
+        assert_eq!(o.evidence, vec![Evidence::at("src/core/checks/mod.rs", 2)]);
+    }
+
+    #[test]
+    fn rust_own_crate_name_is_not_a_sibling() {
+        let o = outward(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", ""),
+            ("src/core/a.rs", "pub fn f() -> app::core::X { todo!() }\n"),
+        ]);
+        assert_eq!(o.result, Some(0.0));
+    }
+
+    #[test]
+    fn python_first_party_means_packages() {
+        let o = outward(&[
+            ("domain/model.py", "import adapters.db\n"),
+            ("domain/rules.py", "import scripts.seed\n"),
+            ("adapters/__init__.py", ""),
+            ("scripts/seed.py", "x = 1\n"),
+        ]);
+        assert_eq!(o.evidence, vec![Evidence::at("domain/model.py", 1)]);
     }
 
     #[test]

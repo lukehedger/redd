@@ -17,6 +17,18 @@ use crate::core::snapshot::{File, Snapshot};
 /// Directory or file stems that mark the functional core.
 pub const CORE_NAMES: &[&str] = &["core", "domain"];
 
+/// Directories whose `core/` or `domain/` folder is part of the UI, such as
+/// `src/components/core/Button.tsx`, not the functional core.
+const UI_DIRS: &[&str] = &[
+    "components",
+    "ui",
+    "widgets",
+    "views",
+    "pages",
+    "layouts",
+    "screens",
+];
+
 static RUST_IO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"\b(?:std|tokio|async_std)::(?:fs|net|process|env|io)\b",
@@ -32,9 +44,12 @@ static JS_IO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|^\s*import\s+)['"](?:node:)?"#,
         r"(?:fs|fs/promises|http|https|http2|net|dgram|dns|child_process|cluster|readline|tls|os|process|worker_threads",
-        r#"|axios|node-fetch|undici|pg|mysql2?|mongodb|mongoose|redis|ioredis|@prisma/client)['"/]"#,
+        r"|axios|node-fetch|undici|ky|ofetch|graphql-request|urql|@apollo/client|swr|@tanstack/(?:react|vue|svelte|solid)-query",
+        r"|pg|mysql2?|mongodb|mongoose|redis|ioredis|@prisma/client|drizzle-orm|kysely|better-sqlite3|sqlite3",
+        r"|@supabase|firebase|firebase-admin|@aws-sdk|@vercel/(?:kv|postgres|blob)|@upstash|@neondatabase|@planetscale",
+        r#"|next/headers|next/cache|next/server)['"/]"#,
         r"|\bfetch\s*\(",
-        r"|\bprocess\.(?:env|argv|exit|stdout|stderr|stdin|cwd)\b",
+        r"|\bprocess\.(?:env|argv|exit|stdout|stderr|stdin|cwd)\b|\bimport\.meta\.env\b",
         r"|\bconsole\.\w+\s*\(",
         r"|\b(?:localStorage|sessionStorage|document|window|navigator)\.",
         r"|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bDeno\.\w+|\bBun\.(?:file|write|spawn|serve)\b",
@@ -198,9 +213,24 @@ fn hits(files: &[(&File, Lang)], rule: &Rule) -> Vec<Evidence> {
         .collect()
 }
 
+/// Index of the path component that names the core: a `core/` or `domain/`
+/// directory, or a `core.*` or `domain.*` file. A core name under a UI
+/// directory names a group of components instead, so it does not count.
+pub fn core_component(path: &str) -> Option<usize> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let last = parts.len() - 1;
+    (0..parts.len()).find(|&i| {
+        let name = if i == last {
+            parts[i].split('.').next().unwrap_or("")
+        } else {
+            parts[i]
+        };
+        CORE_NAMES.contains(&name) && !parts[..i].iter().any(|d| UI_DIRS.contains(d))
+    })
+}
+
 pub fn is_core(f: &File) -> bool {
-    let stem = f.name().split('.').next().unwrap_or("");
-    f.dirs().any(|d| CORE_NAMES.contains(&d)) || CORE_NAMES.contains(&stem)
+    core_component(&f.path).is_some()
 }
 
 /// The code of `text` with comments and strings blanked and Rust's inline
@@ -245,7 +275,7 @@ fn first_hit(text: &str, lang: Lang, rule: &Rule) -> Option<usize> {
     let code = core_code(text, lang);
     let re: &Regex = match lang {
         Lang::Rust => rule.rust,
-        Lang::Js => rule.js,
+        Lang::Js | Lang::Markup => rule.js,
         Lang::Python => rule.python,
         Lang::Go => rule.go,
     };
@@ -443,6 +473,67 @@ mod tests {
             &[("src/app.ts", "Date.now();\n")],
         );
         assert_eq!(o.result, None);
+    }
+
+    #[test]
+    fn detects_frontend_io() {
+        for src in [
+            "import { createClient } from '@supabase/supabase-js';\n",
+            "import { getDoc } from 'firebase/firestore';\n",
+            "import { eq } from 'drizzle-orm';\n",
+            "import useSWR from 'swr';\n",
+            "import { useQuery } from '@tanstack/react-query';\n",
+            "import { cookies } from 'next/headers';\n",
+            "const url = import.meta.env.VITE_API_URL;\n",
+        ] {
+            assert_eq!(first_io_line(src, Lang::Js), Some(1), "{src}");
+        }
+        assert_eq!(first_io_line("import { z } from 'zod';\n", Lang::Js), None);
+        assert_eq!(
+            first_io_line("import { kyber } from 'kyber';\n", Lang::Js),
+            None
+        );
+    }
+
+    #[test]
+    fn component_script_blocks_are_checked() {
+        let o = run(
+            "arch.functional_core",
+            &["**/*.{ts,vue}"],
+            &[
+                (
+                    "src/core/Total.vue",
+                    "<template>{{ fetch }}</template>\n<script setup>\nconst t = 1;\n</script>\n",
+                ),
+                (
+                    "src/core/Load.vue",
+                    "<template/>\n<script setup>\nconst r = await fetch(u);\n</script>\n",
+                ),
+            ],
+        );
+        assert_eq!(o.result, Some(0.5));
+        assert_eq!(o.evidence, vec![Evidence::at("src/core/Load.vue", 3)]);
+    }
+
+    #[test]
+    fn core_names_under_ui_dirs_are_not_the_core() {
+        assert_eq!(core_component("src/core/billing.ts"), Some(1));
+        assert_eq!(core_component("src/domain.ts"), Some(1));
+        assert_eq!(core_component("packages/core/index.ts"), Some(1));
+        assert_eq!(core_component("src/components/core/Button.tsx"), None);
+        assert_eq!(core_component("src/ui/shared/core/Card.tsx"), None);
+        assert_eq!(core_component("src/components/core.tsx"), None);
+        assert_eq!(core_component("src/lib/money.ts"), None);
+        let o = run(
+            "arch.functional_core",
+            APPLIES,
+            &[("src/components/core/Button.ts", "document.title = 'x';\n")],
+        );
+        assert_eq!(o.result, Some(0.0));
+        assert_eq!(
+            o.note.as_deref(),
+            Some("no core module (expected a core/ or domain/ directory)")
+        );
     }
 
     #[test]

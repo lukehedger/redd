@@ -34,9 +34,9 @@ An agent can work unsupervised only when it can check its own work and get the s
 
 | Criterion | Level | Passes when |
 |---|---|---|
-| `arch.functional-core` | MUST | A `core/` or `domain/` module exists and does no I/O. |
+| `arch.functional-core` | MUST | A `core/` or `domain/` module exists and does no I/O. A `core/` folder under a UI folder such as `components/` is a group of components, not the core. |
 | `arch.deterministic-core` | MUST NOT | The core reads a clock, a random source or an ID generator. |
-| `arch.core-independent` | MUST NOT | The core imports first-party code from outside the core. |
+| `arch.core-independent` | MUST NOT | The core imports first-party code from outside the core, including through tsconfig `paths` and `baseUrl` aliases. |
 | `docs.architecture` | MUST | `ARCHITECTURE.md` exists. |
 | `docs.domain` | SHOULD | `DOMAIN.md` exists. |
 | `docs.no-drift` | MUST | Every path and code-shaped identifier in a code span in `ARCHITECTURE.md` and `DOMAIN.md` exists in the repo. |
@@ -58,6 +58,8 @@ An agent can work unsupervised only when it can check its own work and get the s
 | `agents.rules-owned` | SHOULD | CODEOWNERS assigns every agent instruction and harness config file to an owner. |
 
 For `NOT` levels, "passes when" describes what the check detects, and the criterion passes when it is absent. Many checks give partial credit, such as the share of core files that do I/O. `--explain` shows the evidence behind each result.
+
+Code checks read Rust, Go, Python, JavaScript and TypeScript, and the `<script>` blocks and Astro frontmatter of `.vue`, `.svelte` and `.astro` components. Generated files, such as `*.gen.ts` and files whose header says a tool wrote them, are skipped.
 
 Each criterion is data, not code:
 
