@@ -7,19 +7,19 @@ is your repo ready for agents?
 ```
 $ redd ./my-repo
 
-  72%  Review Me More
+  72%  Steady
 
   ✗ MUST      arch.functional-core  0.60  I/O in core: src/core/billing.ts:41 (+1 more)
-  ✗ SHOULD    agents.instructions   0.00  no agent instructions (AGENTS.md or CLAUDE.md)
+  ✗ SHOULD    test.property         0.00  no property-based tests
   ✓ MUST      test.present          1.00
   ✓ MUST NOT  secrets.none          1.00
-  – MAY       docs.adr               n/a
+  – SHOULD    ci.pinned-actions      n/a
   ...
 
   Score capped at 84: 1 MUST failing.
   Top fixes by score gain:
     1. arch.functional-core  (+11)
-    2. agents.instructions  (+7)
+    2. test.property  (+4)
 ```
 
 ## Install
@@ -31,30 +31,42 @@ cargo install --path .
 ## Usage
 
 ```
-redd <path> [--format text|json] [--min <pct|tier>] [--criteria <file>] [--explain] [--no-color]
+redd <path> [--format text|json] [--criteria <file>] [--explain] [--no-color]
 ```
 
 | Score | Tier |
 |---|---|
-| 85–100 | Life's a Ship |
-| 60–84 | Review Me More |
-| 0–59 | Who Needs Tests |
+| 85–100 | Ready |
+| 60–84 | Steady |
+| 0–59 | Not Yet |
 
-In CI, use `redd . --min review-me-more` (or `--min 70`). The exit code is `1` below the threshold, `2` for a usage or config error, and `3` for an internal error.
+`redd` is a survey, not a CI gate, so it exits `0` whatever the score. The exit code is `2` for a usage or config error and `3` for an internal error.
 
 ## Criteria
 
-The built-in set lives in [`criteria/default.toml`](criteria/default.toml). It is a provisional starter set until the final criteria land. Pass `--criteria <file>` to use your own. Each criterion picks one of the built-in checks:
+The built-in set lives in [`criteria/default.toml`](criteria/default.toml) and covers the codebase (architecture and verification) and the agent harness. [SPEC.md §3](SPEC.md#3-criteria) lists every criterion. Pass `--criteria <file>` to use your own. Each criterion picks one of the built-in checks:
 
 | Check | Measures |
 |---|---|
 | `arch.functional_core` | Share of `core/` or `domain/` source files that do no I/O |
+| `arch.nondeterminism` | Share of core files that read a clock, randomness or an ID generator |
+| `arch.outward_imports` | Share of core files that import first-party code from outside the core |
+| `docs.architecture` | `ARCHITECTURE.md` at the root or in `docs/` |
+| `docs.domain` | `DOMAIN.md` at the root or in `docs/` |
+| `docs.drift` | Share of code references in those docs that still resolve |
+| `types.strict` | Share of languages in use that are type-checked in strict mode |
+| `lint.suppressions` | Share of source files with inline lint or type-check suppressions |
 | `test.present` | Automated tests exist |
-| `secrets.committed` | Committed keys, tokens or `.env` files (use with `MUST NOT`) |
-| `ci.present` | CI config exists (0.5 if it doesn't appear to run tests) |
-| `agents.instructions` | `AGENTS.md` / `CLAUDE.md` or similar at the root |
-| `tasks.runner` | A root Makefile, justfile, `npm test`, Cargo, Go, etc. |
-| `types.static` | Share of languages in use that are type-checked |
+| `test.property` | Property-based tests are used (0.5 if only declared) |
+| `test.mutation` | CI runs mutation tests (0.5 if only configured or run locally) |
+| `test.retries` | Tests or test config retry failing tests |
+| `tasks.verify` | A root verify command that runs lint and tests (0.5 if only one) |
+| `ci.verify` | CI runs tests on pull requests (0.5 if only one of the two) |
+| `ci.pinned_actions` | Share of `uses:` references pinned to a commit SHA |
 | `deps.lockfile` | Share of package ecosystems with a committed lockfile |
-| `docs.readme` | A README at the root |
-| `docs.adr` | Architecture decision records under `docs/adr/` |
+| `secrets.committed` | Committed keys, tokens or `.env` files |
+| `agents.instructions` | Root `AGENTS.md` / `CLAUDE.md` that names the verify command |
+| `agents.duplication` | Share of agent instruction files that copy another one |
+| `agents.guardrails` | Committed Claude Code or Codex config that limits destructive actions |
+| `agents.worktree` | Agents isolated in worktrees (0.5 if only configured or advised) |
+| `agents.rules_owned` | Share of agent rule files that CODEOWNERS assigns an owner |

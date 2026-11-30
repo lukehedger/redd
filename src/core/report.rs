@@ -122,10 +122,10 @@ mod tests {
 
     const SET: &str = r#"
 [[criterion]]
-id = "docs.readme"
+id = "docs.architecture"
 level = "SHOULD"
-title = "README"
-check = "docs.readme"
+title = "Architecture"
+check = "docs.architecture"
 
 [[criterion]]
 id = "secrets.none"
@@ -141,10 +141,10 @@ check = "arch.functional_core"
 applies = ["**/*.ts"]
 
 [[criterion]]
-id = "docs.adr"
+id = "docs.drift"
 level = "MAY"
-title = "ADRs"
-check = "docs.adr"
+title = "Drift"
+check = "docs.drift"
 applies = ["docs/**"]
 "#;
 
@@ -152,21 +152,21 @@ applies = ["docs/**"]
     fn end_to_end_over_fixture() {
         let criteria = parse(SET).unwrap();
         let snap = Snapshot::from_texts([
-            ("README.md", "# demo\n"),
+            ("ARCHITECTURE.md", "# demo\n"),
             ("src/core/a.ts", "export const a = 1;\n"),
             ("src/core/billing.ts", "import fs from 'fs';\n"),
         ]);
         let r = evaluate(&snap, &criteria);
         let by_id = |id: &str| r.items.iter().find(|i| i.criterion.id == id).unwrap();
-        assert_eq!(by_id("docs.readme").result, Some(1.0));
+        assert_eq!(by_id("docs.architecture").result, Some(1.0));
         // MUST NOT inverts: no secrets present → passes.
         assert_eq!(by_id("secrets.none").result, Some(1.0));
         assert_eq!(by_id("arch.functional-core").result, Some(0.5));
         // applies matches nothing → n/a.
-        assert_eq!(by_id("docs.adr").result, None);
+        assert_eq!(by_id("docs.drift").result, None);
         // (2 + 5 + 2.5) / 12 = 79.17, capped at 84 anyway.
         assert_eq!(r.score.value, 79);
-        assert_eq!(r.score.tier, Tier::ReviewMeMore);
+        assert_eq!(r.score.tier, Tier::Steady);
         assert_eq!(r.score.cap.unwrap().at, 84);
         assert_eq!(by_id("arch.functional-core").gain, 100 - 79);
 
@@ -176,8 +176,8 @@ applies = ["docs/**"]
             vec![
                 "arch.functional-core",
                 "secrets.none",
-                "docs.readme",
-                "docs.adr"
+                "docs.architecture",
+                "docs.drift"
             ]
         );
         let fixes: Vec<&str> = r

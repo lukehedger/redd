@@ -1,4 +1,8 @@
-//! `arch.functional_core`: the share of core modules that do no I/O.
+//! Rules for the functional core:
+//!
+//! - `arch.functional_core`: the share of core modules that do no I/O.
+//! - `arch.nondeterminism`: the share of core modules that read a clock, a
+//!   random source or an ID generator (use with `MUST NOT`).
 
 use std::sync::LazyLock;
 
@@ -11,7 +15,7 @@ use crate::core::criteria::Criterion;
 use crate::core::snapshot::{File, Snapshot};
 
 /// Directory or file stems that mark the functional core.
-const CORE_NAMES: &[&str] = &["core", "domain"];
+pub const CORE_NAMES: &[&str] = &["core", "domain"];
 
 static RUST_IO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -64,78 +68,197 @@ const GO_IO_PKGS: &[&str] = &[
 static GO_IO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\bfmt\.(?:Print|Println|Printf|Scan|Scanf|Scanln)\s*\(").unwrap()
 });
+
+static RUST_NONDET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\b(?:SystemTime|Instant|Utc|Local|OffsetDateTime|Timestamp|Zoned)::now\b",
+        r"|\b(?:rand|fastrand|getrandom)::|\bthread_rng\b|\bOsRng\b",
+        r"|\bUuid::(?:new_v[1-8]|now_v[1-8])\b",
+    ))
+    .unwrap()
+});
+
+static JS_NONDET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\bDate\.now\b|\bDate\s*\(\s*\)|\bMath\.random\b|\bMath\s*\[",
+        r"|\b(?:randomUUID|getRandomValues|randomBytes|randomInt)\s*\(",
+        r"|\bperformance\.now\b|\bprocess\.hrtime\b|\b(?:setTimeout|setInterval|setImmediate)\s*\(",
+        r#"|(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*|^\s*import\s+)['"](?:uuid|nanoid|ulid|ulidx)['"/]"#,
+    ))
+    .unwrap()
+});
+
+static PY_NONDET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^\s*(?:import|from)\s+(?:random|secrets)\b",
+        r"|\b(?:datetime|date)\.(?:now|utcnow|today)\s*\(",
+        r"|\btime\.(?:time|time_ns|monotonic|monotonic_ns|perf_counter|perf_counter_ns)\s*\(",
+        r"|\buuid[14]\s*\(|\bos\.urandom\b",
+    ))
+    .unwrap()
+});
+
+const GO_NONDET_PKGS: &[&str] = &["math/rand", "math/rand/v2", "crypto/rand"];
+
+static GO_NONDET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\btime\.(?:Now|Since|Until|Sleep|After|Tick|NewTimer|NewTicker)\s*\(",
+        r"|\buuid\.(?:New|NewString|NewRandom|NewV7)\s*\(",
+    ))
+    .unwrap()
+});
+
 static GO_IMPORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"^\s*(?:import\s+)?(?:[\w.]+\s+)?"([^"]+)"\s*$"#).unwrap());
 
-pub fn functional_core(s: &Snapshot, c: &Criterion) -> Outcome {
+/// What a core rule looks for, per language.
+struct Rule {
+    rust: &'static LazyLock<Regex>,
+    js: &'static LazyLock<Regex>,
+    python: &'static LazyLock<Regex>,
+    go: &'static LazyLock<Regex>,
+    go_pkgs: &'static [&'static str],
+}
+
+const IO: Rule = Rule {
+    rust: &RUST_IO,
+    js: &JS_IO,
+    python: &PY_IO,
+    go: &GO_IO,
+    go_pkgs: GO_IO_PKGS,
+};
+
+const NONDETERMINISM: Rule = Rule {
+    rust: &RUST_NONDET,
+    js: &JS_NONDET,
+    python: &PY_NONDET,
+    go: &GO_NONDET,
+    go_pkgs: GO_NONDET_PKGS,
+};
+
+/// The core's non-test source files, or the outcome to return when the repo
+/// has no sources (`n/a`) or no core (`no_core`).
+pub fn core_sources<'a>(
+    s: &'a Snapshot,
+    c: &'a Criterion,
+    no_core: Outcome,
+) -> Result<Vec<(&'a File, Lang)>, Outcome> {
     let sources: Vec<(&File, Lang)> = s
         .scoped(c)
-        .filter(|f| !is_test_path(&f.path))
+        .filter(|f| !is_test_path(&f.path) && f.text.is_some())
         .filter_map(|f| Lang::of(&f.path).map(|l| (f, l)))
         .collect();
     if sources.is_empty() {
-        return Outcome::na();
+        return Err(Outcome::na());
     }
-    let core: Vec<&(&File, Lang)> = sources.iter().filter(|(f, _)| is_core(f)).collect();
+    let core: Vec<(&File, Lang)> = sources.into_iter().filter(|(f, _)| is_core(f)).collect();
     if core.is_empty() {
-        return Outcome::absent("no core module (expected a core/ or domain/ directory)");
+        return Err(no_core);
     }
-    let mut impure = Vec::new();
-    let mut analysed = 0;
-    for (f, lang) in core {
-        let Some(text) = &f.text else { continue };
-        analysed += 1;
-        if let Some(line) = first_io_line(text, *lang) {
-            impure.push(Evidence::at(&f.path, line));
-        }
-    }
-    let n_impure = impure.len();
-    let out = Outcome::ratio(analysed - n_impure, analysed).with_evidence(impure);
-    if n_impure > 0 {
-        out.with_note("I/O in core")
-    } else {
+    Ok(core)
+}
+
+pub fn functional_core(s: &Snapshot, c: &Criterion) -> Outcome {
+    let no_core = Outcome::absent("no core module (expected a core/ or domain/ directory)");
+    let core = match core_sources(s, c, no_core) {
+        Ok(core) => core,
+        Err(o) => return o,
+    };
+    let impure = hits(&core, &IO);
+    let clean = core.len() - impure.len();
+    let out = Outcome::ratio(clean, core.len());
+    if impure.is_empty() {
         out
+    } else {
+        out.with_evidence(impure).with_note("I/O in core")
     }
 }
 
-fn is_core(f: &File) -> bool {
+pub fn nondeterminism(s: &Snapshot, c: &Criterion) -> Outcome {
+    // A repo without a core already fails `arch.functional_core`.
+    let core = match core_sources(s, c, Outcome::na()) {
+        Ok(core) => core,
+        Err(o) => return o,
+    };
+    let found = hits(&core, &NONDETERMINISM);
+    let out = Outcome::ratio(found.len(), core.len());
+    if found.is_empty() {
+        out
+    } else {
+        out.with_evidence(found)
+            .with_note("clock, randomness or ID generator in core")
+    }
+}
+
+/// The first line in each file that matches `rule`.
+fn hits(files: &[(&File, Lang)], rule: &Rule) -> Vec<Evidence> {
+    files
+        .iter()
+        .filter_map(|(f, lang)| first_hit(f.text(), *lang, rule).map(|l| Evidence::at(&f.path, l)))
+        .collect()
+}
+
+pub fn is_core(f: &File) -> bool {
     let stem = f.name().split('.').next().unwrap_or("");
     f.dirs().any(|d| CORE_NAMES.contains(&d)) || CORE_NAMES.contains(&stem)
 }
 
-/// 1-based line of the first I/O use, ignoring comments and strings.
-pub fn first_io_line(text: &str, lang: Lang) -> Option<usize> {
+/// The code of `text` with comments and strings blanked and Rust's inline
+/// test module cut off, since tests may do what the core may not.
+pub fn core_code(text: &str, lang: Lang) -> String {
     let code = strip(text, lang);
-    let mut in_go_imports = false;
+    if lang != Lang::Rust {
+        return code;
+    }
+    let mut kept = String::with_capacity(code.len());
+    for line in code.lines() {
+        if line.trim_start().starts_with("#[cfg(test)]") {
+            break;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
+}
+
+/// Go import paths with their 1-based lines.
+pub fn go_imports(code: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    let mut in_block = false;
     for (i, line) in code.lines().enumerate() {
-        let hit = match lang {
-            // Inline Rust tests may do I/O; they conventionally sit last.
-            Lang::Rust if line.trim_start().starts_with("#[cfg(test)]") => return None,
-            Lang::Rust => RUST_IO.is_match(line),
-            Lang::Js => JS_IO.is_match(line),
-            Lang::Python => PY_IO.is_match(line),
-            Lang::Go => {
-                let t = line.trim();
-                let mut hit = GO_IO.is_match(line);
-                if t.starts_with("import (") {
-                    in_go_imports = true;
-                } else if in_go_imports && t.starts_with(')') {
-                    in_go_imports = false;
-                } else if in_go_imports || t.starts_with("import ") {
-                    let pkg = GO_IMPORT
-                        .captures(t)
-                        .and_then(|m| m.get(1))
-                        .map(|m| m.as_str());
-                    hit |= pkg.is_some_and(|p| GO_IO_PKGS.contains(&p));
-                }
-                hit
-            }
-        };
-        if hit {
-            return Some(i + 1);
+        let t = line.trim();
+        if t.starts_with("import (") {
+            in_block = true;
+        } else if in_block && t.starts_with(')') {
+            in_block = false;
+        } else if (in_block || t.starts_with("import "))
+            && let Some(m) = GO_IMPORT.captures(t).and_then(|m| m.get(1))
+        {
+            found.push((i + 1, m.as_str().to_string()));
         }
     }
-    None
+    found
+}
+
+/// 1-based line of the first match of `rule`, ignoring comments and strings.
+fn first_hit(text: &str, lang: Lang, rule: &Rule) -> Option<usize> {
+    let code = core_code(text, lang);
+    let re: &Regex = match lang {
+        Lang::Rust => rule.rust,
+        Lang::Js => rule.js,
+        Lang::Python => rule.python,
+        Lang::Go => rule.go,
+    };
+    let by_line = code.lines().position(|l| re.is_match(l)).map(|i| i + 1);
+    let by_import = if lang == Lang::Go {
+        go_imports(&code)
+            .into_iter()
+            .find(|(_, p)| rule.go_pkgs.contains(&p.as_str()))
+            .map(|(l, _)| l)
+    } else {
+        None
+    };
+    [by_line, by_import].into_iter().flatten().min()
 }
 
 #[cfg(test)]
@@ -144,6 +267,14 @@ mod tests {
     use crate::core::checks::testing::run;
 
     const APPLIES: &[&str] = &["**/*.{ts,py,go,rs}"];
+
+    fn first_io_line(text: &str, lang: Lang) -> Option<usize> {
+        first_hit(text, lang, &IO)
+    }
+
+    fn first_nondeterministic_line(text: &str, lang: Lang) -> Option<usize> {
+        first_hit(text, lang, &NONDETERMINISM)
+    }
 
     #[test]
     fn pure_core_passes() {
@@ -254,6 +385,64 @@ mod tests {
             first_io_line("import { join } from 'node:path';\n", Lang::Js),
             None
         );
+    }
+
+    #[test]
+    fn detects_nondeterminism_per_language() {
+        let nd = first_nondeterministic_line;
+        assert_eq!(nd("let t = SystemTime::now();\n", Lang::Rust), Some(1));
+        assert_eq!(nd("let x: u8 = rand::random();\n", Lang::Rust), Some(1));
+        assert_eq!(nd("let id = Uuid::new_v4();\n", Lang::Rust), Some(1));
+        assert_eq!(nd("let id = Uuid::parse_str(s);\n", Lang::Rust), None);
+        assert_eq!(
+            nd(
+                "fn f() {}\n#[cfg(test)]\nmod t { fn g() { Instant::now(); } }\n",
+                Lang::Rust
+            ),
+            None
+        );
+        assert_eq!(nd("const t = Date.now();\n", Lang::Js), Some(1));
+        assert_eq!(nd("const t = new Date();\n", Lang::Js), Some(1));
+        assert_eq!(nd("const t = new Date(iso);\n", Lang::Js), None);
+        assert_eq!(nd("const r = Math.random();\n", Lang::Js), Some(1));
+        assert_eq!(nd("const m = Math['random'];\n", Lang::Js), Some(1));
+        assert_eq!(nd("const m = Math.max(a, b);\n", Lang::Js), None);
+        assert_eq!(nd("import { v4 } from 'uuid';\n", Lang::Js), Some(1));
+        assert_eq!(nd("const id = crypto.randomUUID();\n", Lang::Js), Some(1));
+        assert_eq!(nd("import random\n", Lang::Python), Some(1));
+        assert_eq!(nd("x = datetime.now()\n", Lang::Python), Some(1));
+        assert_eq!(nd("from uuid import UUID\n", Lang::Python), None);
+        assert_eq!(nd("i = uuid.uuid4()\n", Lang::Python), Some(1));
+        assert_eq!(
+            nd("package core\nimport \"math/rand\"\n", Lang::Go),
+            Some(2)
+        );
+        assert_eq!(
+            nd("package core\nfunc f() { time.Now() }\n", Lang::Go),
+            Some(2)
+        );
+        assert_eq!(nd("package core\nfunc f(t time.Time) {}\n", Lang::Go), None);
+    }
+
+    #[test]
+    fn nondeterminism_share_and_na_without_core() {
+        let o = run(
+            "arch.nondeterminism",
+            APPLIES,
+            &[
+                ("src/core/a.ts", "export const a = 1;\n"),
+                ("src/core/b.ts", "\nexport const now = () => Date.now();\n"),
+                ("src/shell/c.ts", "export const now = () => Date.now();\n"),
+            ],
+        );
+        assert_eq!(o.result, Some(0.5));
+        assert_eq!(o.evidence, vec![Evidence::at("src/core/b.ts", 2)]);
+        let o = run(
+            "arch.nondeterminism",
+            APPLIES,
+            &[("src/app.ts", "Date.now();\n")],
+        );
+        assert_eq!(o.result, None);
     }
 
     #[test]

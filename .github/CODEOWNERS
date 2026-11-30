@@ -1,0 +1,5 @@
+# Agents must not change their own rules without a human review.
+/AGENTS.md @lukehedger
+/CLAUDE.md @lukehedger
+/.claude/ @lukehedger
+/.github/CODEOWNERS @lukehedger

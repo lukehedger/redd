@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use crate::core::{criteria, evaluate, tier};
+use crate::core::{criteria, evaluate};
 
 pub mod cli;
 pub mod fs;
@@ -15,7 +15,6 @@ pub mod render;
 
 use cli::{Args, Format};
 
-pub const EXIT_BELOW_MIN: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_INTERNAL: u8 = 3;
 
@@ -67,13 +66,6 @@ fn use_color(args: &Args) -> bool {
 }
 
 fn execute(args: &Args) -> Result<ExitCode, Failure> {
-    let min = args
-        .min
-        .as_deref()
-        .map(tier::parse_min)
-        .transpose()
-        .map_err(Failure::Usage)?;
-
     let (label, src) = match &args.criteria {
         Some(p) => {
             let src = std::fs::read_to_string(p).map_err(|e| {
@@ -113,9 +105,5 @@ fn execute(args: &Args) -> Result<ExitCode, Failure> {
     };
     // A closed pipe (e.g. `redd | head`) is not an error worth reporting.
     let _ = io::stdout().lock().write_all(out.as_bytes());
-
-    if min.is_some_and(|m| report.score.value < m) {
-        return Ok(ExitCode::from(EXIT_BELOW_MIN));
-    }
     Ok(ExitCode::SUCCESS)
 }

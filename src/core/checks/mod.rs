@@ -16,12 +16,15 @@ use super::snapshot::Snapshot;
 mod agents;
 mod arch;
 mod ci;
+mod core_imports;
 mod deps;
 mod docs;
 pub mod lexer;
+mod lint;
 mod secrets;
 mod tasks;
 mod test_files;
+mod test_quality;
 mod types;
 
 /// Limit on evidence entries per criterion, to keep output readable.
@@ -127,16 +130,28 @@ pub type Check = fn(&Snapshot, &Criterion) -> Outcome;
 
 /// Every check, by the name criteria refer to in `check = "..."`.
 const REGISTRY: &[(&str, Check)] = &[
+    ("agents.duplication", agents::duplication),
+    ("agents.guardrails", agents::guardrails),
     ("agents.instructions", agents::instructions),
+    ("agents.rules_owned", agents::rules_owned),
+    ("agents.worktree", agents::worktree),
     ("arch.functional_core", arch::functional_core),
-    ("ci.present", ci::present),
+    ("arch.nondeterminism", arch::nondeterminism),
+    ("arch.outward_imports", core_imports::outward_imports),
+    ("ci.pinned_actions", ci::pinned_actions),
+    ("ci.verify", ci::verify),
     ("deps.lockfile", deps::lockfile),
-    ("docs.adr", docs::adr),
-    ("docs.readme", docs::readme),
+    ("docs.architecture", docs::architecture),
+    ("docs.domain", docs::domain),
+    ("docs.drift", docs::drift),
+    ("lint.suppressions", lint::suppressions),
     ("secrets.committed", secrets::committed),
-    ("tasks.runner", tasks::runner),
+    ("tasks.verify", tasks::verify),
+    ("test.mutation", test_quality::mutation),
     ("test.present", test_files::present),
-    ("types.static", types::static_types),
+    ("test.property", test_quality::property),
+    ("test.retries", test_quality::retries),
+    ("types.strict", types::strict),
 ];
 
 pub fn lookup(name: &str) -> Option<Check> {

@@ -54,30 +54,51 @@ fn fake_key() -> String {
     format!("-----BEGIN {}-----\nabc\n", "OPENSSH PRIVATE KEY")
 }
 
-const GOOD_AGENTS: &str =
-    "# Agents\n\n- build: make\n- test: make test\n- lint: make lint\n- style: prettier\n";
+const GOOD_AGENTS: &str = "# Agents\n\nRead ARCHITECTURE.md and DOMAIN.md first.\n\n- Verify: `make verify`\n- Format: `npx biome format`\n- Keep the core free of I/O.\n";
+
+const GOOD_CI: &str = "on:\n  pull_request:\njobs:\n  verify:\n    steps:\n      - run: make verify\n      - run: npx stryker run\n";
 
 fn good_repo() -> tempfile::TempDir {
     repo(&[
         ("README.md", "# demo\n"),
         ("AGENTS.md", GOOD_AGENTS),
-        ("Makefile", "test:\n\tnpm test\n"),
-        ("package.json", "{\"scripts\":{\"test\":\"vitest\"}}"),
+        (
+            "ARCHITECTURE.md",
+            "# Architecture\n\nThe core lives in `src/core/billing.ts`.\n",
+        ),
+        ("DOMAIN.md", "# Domain\n\nA bill has a `total`.\n"),
+        ("Makefile", "verify:\n\tnpx biome lint\n\tnpm test\n"),
+        (
+            "package.json",
+            "{\"scripts\":{\"test\":\"vitest\"},\"devDependencies\":{\"fast-check\":\"4.0.0\"}}",
+        ),
         ("package-lock.json", "{}"),
+        (
+            "tsconfig.json",
+            "{ \"compilerOptions\": { \"strict\": true } }",
+        ),
         (
             "src/core/billing.ts",
             "export const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);\n",
         ),
         (
             "src/core/billing.test.ts",
-            "import { total } from './billing';\n",
+            "import fc from 'fast-check';\nimport { total } from './billing';\n",
         ),
         ("src/shell/main.ts", "import fs from 'node:fs';\n"),
+        (".github/workflows/ci.yml", GOOD_CI),
         (
-            ".github/workflows/ci.yml",
-            "runs-on: ubuntu-latest\nsteps:\n  - run: npm test\n",
+            ".github/CODEOWNERS",
+            "/AGENTS.md @owner\n/.claude/ @owner\n",
         ),
-        ("docs/adr/0001-core.md", "# Use a functional core\n"),
+        (
+            ".claude/settings.json",
+            "{\"permissions\":{\"deny\":[\"Bash(rm -rf:*)\"]}}",
+        ),
+        (
+            ".claude/agents/dev.md",
+            "---\nname: dev\nisolation: worktree\n---\nYou write code.\n",
+        ),
     ])
 }
 
@@ -85,7 +106,7 @@ fn good_repo() -> tempfile::TempDir {
 fn self_score_is_top_tier() {
     let v = json(Path::new(env!("CARGO_MANIFEST_DIR")), &[]);
     assert!(v["score"].as_u64().unwrap() >= 85, "{v:#}");
-    assert_eq!(v["tier"], "lifes-a-ship");
+    assert_eq!(v["tier"], "ready");
 }
 
 #[test]
@@ -94,7 +115,7 @@ fn good_repo_scores_100() {
     let v = json(dir.path(), &[]);
     assert_eq!(v["score"], 100, "{v:#}");
     assert_eq!(v["capped"], Value::Null);
-    assert_eq!(v["version"], "1.0.0");
+    assert_eq!(v["version"], "2.0.0");
     assert_eq!(
         v["path"],
         dir.path().canonicalize().unwrap().to_str().unwrap()
@@ -113,7 +134,7 @@ fn failing_must_caps_and_reports_evidence() {
     assert_eq!(result(&v, "arch.functional-core"), 0.5);
     assert_eq!(v["capped"]["at"], 84);
     assert_eq!(v["score"], 84);
-    assert_eq!(v["tier"], "review-me-more");
+    assert_eq!(v["tier"], "steady");
     let core = v["criteria"]
         .as_array()
         .unwrap()
@@ -126,20 +147,17 @@ fn failing_must_caps_and_reports_evidence() {
 #[test]
 fn text_output() {
     let dir = good_repo();
-    fs::remove_file(dir.path().join("AGENTS.md")).unwrap();
+    fs::remove_file(dir.path().join("DOMAIN.md")).unwrap();
     let o = redd(&[dir.path().to_str().unwrap(), "--no-color"]);
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(
         out.starts_with(&format!("redd {}\n\n  ", dir.path().display())),
         "{out}"
     );
-    assert!(
-        out.contains("Review Me More") || out.contains("Life's a Ship"),
-        "{out}"
-    );
+    assert!(out.contains("Steady") || out.contains("Ready"), "{out}");
     assert!(out.contains("✗ SHOULD"), "{out}");
     assert!(
-        out.contains("Top fixes by score gain:\n    1. agents.instructions"),
+        out.contains("Top fixes by score gain:\n    1. docs.domain"),
         "{out}"
     );
     assert!(!out.contains('\x1b'));
@@ -147,7 +165,7 @@ fn text_output() {
     assert!(
         String::from_utf8(o.stdout)
             .unwrap()
-            .contains("fix: Add an AGENTS.md")
+            .contains("fix: Add DOMAIN.md")
     );
 }
 
@@ -171,7 +189,7 @@ fn respects_gitignore_and_skips_vendored() {
     let v = json(dir.path(), &[]);
     assert_eq!(result(&v, "secrets.none"), 0.0);
     assert_eq!(v["capped"]["at"], 59);
-    assert_eq!(v["tier"], "who-needs-tests");
+    assert_eq!(v["tier"], "not-yet");
 }
 
 #[test]
@@ -194,16 +212,16 @@ fn skips_nested_repositories() {
 }
 
 #[test]
-fn min_exit_codes() {
+fn a_low_score_still_exits_0() {
     let dir = good_repo();
     fs::remove_file(dir.path().join("src/core/billing.test.ts")).unwrap();
+    // test.present now fails (0.0), so the score is capped at 59.
+    let v = json(dir.path(), &[]);
+    assert_eq!(v["capped"]["at"], 59);
+    assert_eq!(v["tier"], "not-yet");
     let p = dir.path().to_str().unwrap();
-    // test.present now fails (0.0) → capped at 59.
-    assert_eq!(code(&redd(&[p, "--min", "60"])), 1);
-    assert_eq!(code(&redd(&[p, "--min", "review-me-more"])), 1);
-    assert_eq!(code(&redd(&[p, "--min", "who-needs-tests"])), 0);
-    assert_eq!(code(&redd(&[p, "--min", "59%"])), 0);
-    assert_eq!(code(&redd(&[p, "--min", "best"])), 2);
+    assert_eq!(code(&redd(&[p])), 0);
+    assert_eq!(code(&redd(&[p, "--min", "60"])), 2);
 }
 
 #[test]
@@ -235,8 +253,8 @@ fn custom_criteria() {
     let set = dir.path().join("set.toml");
     fs::write(
         &set,
-        "[[criterion]]\nid='readme'\nlevel='MUST'\ntitle='README'\ncheck='docs.readme'\n\n\
-         [[criterion]]\nid='py.typed'\nlevel='SHOULD'\ntitle='Typed Python'\ncheck='types.static'\napplies=['**/*.py']\n",
+        "[[criterion]]\nid='arch'\nlevel='MUST'\ntitle='Architecture'\ncheck='docs.architecture'\n\n\
+         [[criterion]]\nid='py.typed'\nlevel='SHOULD'\ntitle='Typed Python'\ncheck='types.strict'\napplies=['**/*.py']\n",
     )
     .unwrap();
     let v = json(dir.path(), &["--criteria", set.to_str().unwrap()]);

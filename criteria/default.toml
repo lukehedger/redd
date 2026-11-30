@@ -1,8 +1,13 @@
 # redd built-in criteria set.
 #
-# This is a provisional starter set; the precise criteria will replace it
-# (SPEC §3). Each criterion names a `check` registered in src/core/checks.
-# Checks measure how far the described thing is present; NOT levels invert.
+# An agent can work unsupervised only when it can check its own work and get
+# the same result every time. These criteria score the two halves of that:
+# the codebase (architecture and verification) and the agent harness.
+#
+# Each criterion names a `check` registered in src/core/checks. Checks measure
+# how far the described thing is present; NOT levels invert the result.
+
+# ── Architecture ─────────────────────────────────────────────────────────────
 
 [[criterion]]
 id        = "arch.functional-core"
@@ -15,6 +20,75 @@ applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
 fix       = "Put business logic in a core/ (or domain/) module and move I/O out of it into shell adapters."
 
 [[criterion]]
+id        = "arch.deterministic-core"
+level     = "MUST NOT"
+title     = "Deterministic core"
+statement = "The core MUST NOT read a clock, a random source or an ID generator."
+rationale = "The same state and input must always give the same decision, so an agent's tests give the same answer every run."
+check     = "arch.nondeterminism"
+applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+fix       = "Generate times, random values and IDs in the shell and pass them into the core as arguments."
+
+[[criterion]]
+id        = "arch.core-independent"
+level     = "MUST NOT"
+title     = "Core depends on nothing outside it"
+statement = "The core MUST NOT import first-party code from outside the core."
+rationale = "A core that reaches into the shell drags I/O and its failure modes into every decision, and an agent can no longer test it alone."
+check     = "arch.outward_imports"
+applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+fix       = "Invert the dependency: the shell imports the core and passes it what it needs."
+
+[[criterion]]
+id        = "docs.architecture"
+level     = "MUST"
+title     = "Architecture documented"
+statement = "The repo MUST have an ARCHITECTURE.md that states its structure and the rules that keep it intact."
+rationale = "Agents keep rules they can read. Unwritten rules erode one plausible change at a time."
+check     = "docs.architecture"
+fix       = "Add ARCHITECTURE.md: the layers, what each may import, and the rules agents must not break."
+
+[[criterion]]
+id        = "docs.domain"
+level     = "SHOULD"
+title     = "Domain documented"
+statement = "The repo SHOULD have a DOMAIN.md that defines the domain's terms, states and invariants."
+rationale = "A shared vocabulary stops agents inventing synonyms and states the invariants their changes must keep."
+check     = "docs.domain"
+fix       = "Add DOMAIN.md: the ubiquitous language, the states and transitions, and every invariant."
+
+[[criterion]]
+id        = "docs.no-drift"
+level     = "MUST"
+title     = "Docs match the code"
+statement = "Every path and identifier that ARCHITECTURE.md and DOMAIN.md name in code spans MUST exist in the repo."
+rationale = "Agents trust the docs. A doc that names code that no longer exists sends them the wrong way."
+check     = "docs.drift"
+fix       = "Update the doc in the same change that renames or removes the code it names."
+
+# ── Verification ─────────────────────────────────────────────────────────────
+
+[[criterion]]
+id        = "types.strict"
+level     = "MUST"
+title     = "Strict static types"
+statement = "Code MUST be type-checked in strict mode."
+rationale = "A strict type checker catches whole classes of agent mistakes before a test runs."
+check     = "types.strict"
+applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+fix       = "Set \"strict\": true in tsconfig.json, or strict mode in mypy or pyright."
+
+[[criterion]]
+id        = "lint.no-suppressions"
+level     = "MUST NOT"
+title     = "No inline suppressions"
+statement = "Code MUST NOT switch off the linter or type checker inline (`@ts-ignore`, `eslint-disable`, `# type: ignore`, `# noqa`, `//nolint`, `#[allow(...)]`)."
+rationale = "A suppression is how an agent gets a change through a check instead of fixing it."
+check     = "lint.suppressions"
+applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+fix       = "Fix what the tool reports. If a rule is wrong for the repo, change it in the tool's config with a reason."
+
+[[criterion]]
 id        = "test.present"
 level     = "MUST"
 title     = "Automated tests"
@@ -24,50 +98,58 @@ check     = "test.present"
 fix       = "Add tests next to the code they cover, or under tests/."
 
 [[criterion]]
-id        = "secrets.none"
+id        = "test.property"
+level     = "SHOULD"
+title     = "Property-based tests"
+statement = "The core's invariants SHOULD be tested with property-based tests."
+rationale = "Properties check an invariant over generated inputs, so they find the edge cases an agent did not think to write."
+check     = "test.property"
+fix       = "Add a property test per invariant with proptest, fast-check, hypothesis or rapid."
+
+[[criterion]]
+id        = "test.mutation"
+level     = "SHOULD"
+title     = "Mutation tests in CI"
+statement = "CI SHOULD run mutation tests on the core."
+rationale = "Mutation tests prove the tests fail when behaviour changes, so an agent cannot pass by weakening them."
+check     = "test.mutation"
+fix       = "Run cargo-mutants, Stryker or mutmut in CI, at least on the changed code."
+
+[[criterion]]
+id        = "test.no-retries"
 level     = "MUST NOT"
-title     = "No committed secrets"
-statement = "The repo MUST NOT contain credentials, tokens, private keys or .env files."
-rationale = "Agents read every file; committed secrets leak into prompts, logs and changes."
-check     = "secrets.committed"
-fix       = "Remove the secret, rotate it, and load it from the environment or a secret manager."
+title     = "No test retries"
+statement = "Tests and test config MUST NOT retry failing tests."
+rationale = "A retry turns a flaky test into a pass, so agents learn to ignore real failures."
+check     = "test.retries"
+fix       = "Remove the retry. Fix the flaky test or delete it."
 
 [[criterion]]
-id        = "ci.present"
-level     = "SHOULD"
-title     = "CI runs the checks"
-statement = "The repo SHOULD run its tests and checks in CI on every change."
-rationale = "CI is the gate that catches what an agent missed before it ships."
-check     = "ci.present"
-fix       = "Add a CI workflow (e.g. .github/workflows/ci.yml) that runs the test suite."
+id        = "verify.one-command"
+level     = "MUST"
+title     = "One command to verify"
+statement = "The repo MUST expose one command, such as `make verify`, that runs its lint, type checks and tests."
+rationale = "Agents verify their work more often when checking is one obvious command."
+check     = "tasks.verify"
+fix       = "Add a `verify` target to a Makefile or justfile, or a `verify` script to package.json, that runs lint and tests."
 
 [[criterion]]
-id        = "agents.instructions"
-level     = "SHOULD"
-title     = "Agent instructions"
-statement = "The repo SHOULD tell agents how to build, test and work in it (AGENTS.md or CLAUDE.md)."
-rationale = "Agents follow written conventions far more reliably than inferred ones."
-check     = "agents.instructions"
-fix       = "Add an AGENTS.md at the root with build, test and style commands and project conventions."
+id        = "ci.verify"
+level     = "MUST"
+title     = "CI verifies every pull request"
+statement = "CI MUST run the tests and checks on every pull request."
+rationale = "CI is the gate that catches what an agent missed before it merges."
+check     = "ci.verify"
+fix       = "Add a CI workflow triggered by pull_request that runs the verify command."
 
 [[criterion]]
-id        = "tasks.one-command"
+id        = "ci.pinned-actions"
 level     = "SHOULD"
-title     = "One command to build and test"
-statement = "The repo SHOULD expose a single, discoverable command that builds and tests it."
-rationale = "Agents verify their work more often when checking is cheap and obvious."
-check     = "tasks.runner"
-fix       = "Add a Makefile or justfile with a `test` target, or a `test` script in package.json."
-
-[[criterion]]
-id        = "types.static"
-level     = "SHOULD"
-title     = "Static types"
-statement = "Code SHOULD be statically type-checked."
-rationale = "A type checker catches whole classes of agent mistakes before tests run."
-check     = "types.static"
-applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
-fix       = "Use TypeScript (or checkJs), and configure mypy or pyright for Python."
+title     = "Actions pinned to a commit"
+statement = "CI SHOULD pin every third-party action to a full commit SHA."
+rationale = "A tag can be moved to malicious code. CI runs with the repo's secrets, including on agent pull requests."
+check     = "ci.pinned_actions"
+fix       = "Replace each `uses: owner/action@tag` with `uses: owner/action@<sha> # tag`."
 
 [[criterion]]
 id        = "deps.lockfile"
@@ -79,19 +161,57 @@ check     = "deps.lockfile"
 fix       = "Commit the lockfile your package manager generates."
 
 [[criterion]]
-id        = "docs.readme"
-level     = "SHOULD"
-title     = "README"
-statement = "The repo SHOULD have a README at its root."
-rationale = "The README is where agents and humans look first for purpose and usage."
-check     = "docs.readme"
-fix       = "Add a README.md explaining what the project is and how to run it."
+id        = "secrets.none"
+level     = "MUST NOT"
+title     = "No committed secrets"
+statement = "The repo MUST NOT contain credentials, tokens, private keys or .env files."
+rationale = "Agents read every file; committed secrets leak into prompts, logs and changes."
+check     = "secrets.committed"
+fix       = "Remove the secret, rotate it, and load it from the environment or a secret manager."
+
+# ── Agent harness ────────────────────────────────────────────────────────────
 
 [[criterion]]
-id        = "docs.adr"
-level     = "MAY"
-title     = "Architecture decision records"
-statement = "The repo MAY record architecture decisions under docs/adr/."
-rationale = "ADRs explain why the code is shaped as it is, so agents don't undo deliberate choices."
-check     = "docs.adr"
-fix       = "Record key decisions as short markdown files in docs/adr/."
+id        = "agents.instructions"
+level     = "MUST"
+title     = "Agent instructions"
+statement = "The repo MUST have AGENTS.md (or CLAUDE.md) at its root that names the verify command."
+rationale = "Agents follow written conventions far more reliably than inferred ones, and the verify command is the one they need most."
+check     = "agents.instructions"
+fix       = "Add an AGENTS.md at the root that names the verify command in a code span, such as `make verify`."
+
+[[criterion]]
+id        = "agents.single-source"
+level     = "SHOULD NOT"
+title     = "One source for each rule"
+statement = "Instruction files for different agents SHOULD NOT copy each other. Each one points at the shared rules."
+rationale = "Copies drift apart, and then agents follow whichever copy they read."
+check     = "agents.duplication"
+fix       = "Keep the rules in AGENTS.md and make CLAUDE.md and the others point at it, e.g. `@AGENTS.md`."
+
+[[criterion]]
+id        = "agents.guardrails"
+level     = "MUST"
+title     = "Harness guardrails"
+statement = "Committed agent harness config MUST limit destructive actions, through permission rules, hooks or a sandbox."
+rationale = "An unsupervised agent will eventually run a destructive command. Config is the only thing that stops it."
+check     = "agents.guardrails"
+fix       = "Commit .claude/settings.json with permissions.deny rules or a PreToolUse hook, or .codex/config.toml with a sandbox."
+
+[[criterion]]
+id        = "agents.worktree-isolation"
+level     = "SHOULD"
+title     = "Worktree isolation"
+statement = "Agents SHOULD be made to work in an isolated git worktree."
+rationale = "A worktree keeps each agent's changes apart from the primary checkout and from other agents."
+check     = "agents.worktree"
+fix       = "Set `isolation: worktree` on the agent, or add a PreToolUse hook that refuses changes outside a worktree."
+
+[[criterion]]
+id        = "agents.rules-owned"
+level     = "SHOULD"
+title     = "Agent rules have a human owner"
+statement = "CODEOWNERS SHOULD assign every agent instruction and harness config file to an owner."
+rationale = "An agent must not be able to change its own rules without review."
+check     = "agents.rules_owned"
+fix       = "Add CODEOWNERS entries for AGENTS.md, CLAUDE.md and .claude/."

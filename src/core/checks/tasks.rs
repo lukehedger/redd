@@ -1,120 +1,242 @@
-//! `tasks.runner`: a single, discoverable command builds and tests the repo.
+//! `tasks.verify`: one command runs the repo's checks, such as `make verify`
+//! or `bun verify`. It counts in full when it runs both tests and lint or type
+//! checks, and as `0.5` when it runs only one of them.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use super::{Evidence, Outcome};
 use crate::core::criteria::Criterion;
 use crate::core::snapshot::{File, Snapshot};
 
-/// Root files that give agents one obvious entry point.
-const RUNNERS: &[&str] = &[
-    "Makefile",
-    "makefile",
-    "GNUmakefile",
-    "justfile",
-    "Justfile",
-    ".justfile",
-    "Taskfile.yml",
-    "Taskfile.yaml",
-    "Cargo.toml",
-    "go.mod",
-    "tox.ini",
-    "noxfile.py",
-    "build.gradle",
-    "build.gradle.kts",
-    "pom.xml",
-    "mix.exs",
-    "Rakefile",
-];
+/// Names a single command that checks the whole repo goes by.
+pub const VERIFY_NAMES: &[&str] = &["verify", "check", "ci", "validate"];
 
-/// npm's placeholder for a project without tests.
-const NPM_PLACEHOLDER: &str = "no test specified";
+static TESTS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\btests?\b|\btest:|\bpytest\b|\bvitest\b|\bjest\b|\bnextest\b|\btox\b|\bnox\b|\bmocha\b").unwrap()
+});
+static LINT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\blint\b|\bclippy\b|\bbiome\b|\beslint\b|\bruff\b|\bgolangci|\bvet\b|\bfmt\b|\bformat\b|\btypes\b|\btsc\b|\bmypy\b|\bpyright\b|\bcheck\b|\btypecheck\b").unwrap()
+});
+static MAKE_TARGET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([A-Za-z][\w-]*)\s*:([^=].*)?$").unwrap());
+static JUST_RECIPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^@?([A-Za-z][\w-]*)(?:\s+[^:=]*)?:([^=].*)?$").unwrap());
+static YAML_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^  ([A-Za-z][\w-]*):").unwrap());
+static NOX_SESSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^def\s+(\w+)\s*\(").unwrap());
+static TOML_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([A-Za-z][\w-]*)\s*=(.*)$").unwrap());
 
-/// package.json script names that conventionally build/test the whole repo.
-const NPM_SCRIPTS: &[&str] = &["test", "check", "verify", "ci", "validate"];
-
-fn is_check_script(name: &str) -> bool {
-    NPM_SCRIPTS.contains(&name) || name.starts_with("test:")
+/// A verify command: where it is defined and what it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub path: String,
+    pub line: usize,
+    pub name: String,
+    pub body: String,
 }
 
-fn npm_has_check_script(f: &File) -> bool {
+/// Reads indented blocks that follow a header line, as in Makefiles, justfiles,
+/// Taskfiles and Python. `header` returns the target name and the rest of the
+/// header line.
+fn blocks(f: &File, header: &Regex, indented: fn(&str) -> bool) -> Vec<Target> {
+    let lines: Vec<&str> = f.text().lines().collect();
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(m) = header.captures(line) else {
+            continue;
+        };
+        let name = m[1].to_string();
+        if !VERIFY_NAMES.contains(&name.as_str()) {
+            continue;
+        }
+        let mut body = m.get(2).map_or("", |x| x.as_str()).to_string();
+        for next in lines[i + 1..]
+            .iter()
+            .take_while(|l| l.trim().is_empty() || indented(l))
+        {
+            body.push('\n');
+            body.push_str(next);
+        }
+        out.push(Target {
+            path: f.path.clone(),
+            line: i + 1,
+            name,
+            body,
+        });
+    }
+    out
+}
+
+fn json_scripts(f: &File, key: &str) -> Vec<Target> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(f.text()) else {
-        return false;
+        return vec![];
     };
-    let Some(scripts) = v.get("scripts").and_then(|s| s.as_object()) else {
-        return false;
+    let Some(scripts) = v.get(key).and_then(|s| s.as_object()) else {
+        return vec![];
     };
-    scripts.iter().any(|(name, cmd)| {
-        is_check_script(name) && cmd.as_str().is_some_and(|c| !c.contains(NPM_PLACEHOLDER))
-    })
-}
-
-fn is_runner(f: &File) -> bool {
-    if !f.is_root() {
-        return false;
-    }
-    match f.name() {
-        "package.json" => npm_has_check_script(f),
-        "deno.json" | "deno.jsonc" => f.text().contains("\"tasks\""),
-        "pyproject.toml" => [
-            "[tool.pytest",
-            "[tool.hatch.envs",
-            "[tool.poe",
-            "[tool.pdm.scripts",
-        ]
+    let line_of = |name: &str| {
+        let quoted = format!("\"{name}\"");
+        f.text()
+            .lines()
+            .position(|l| l.contains(&quoted))
+            .map_or(1, |i| i + 1)
+    };
+    scripts
         .iter()
-        .any(|t| f.text().contains(t)),
-        name => RUNNERS.contains(&name),
-    }
+        .filter(|(name, _)| VERIFY_NAMES.contains(&name.as_str()))
+        .filter_map(|(name, cmd)| {
+            Some(Target {
+                path: f.path.clone(),
+                line: line_of(name),
+                name: name.clone(),
+                body: cmd.as_str()?.to_string(),
+            })
+        })
+        .collect()
 }
 
-pub fn runner(s: &Snapshot, c: &Criterion) -> Outcome {
-    let found: Vec<Evidence> = s
-        .scoped(c)
-        .filter(|f| is_runner(f))
-        .map(|f| Evidence::file(&f.path))
-        .collect();
-    if found.is_empty() {
-        return Outcome::absent("no task runner or test command found");
+fn poe_tasks(f: &File) -> Vec<Target> {
+    let mut out = Vec::new();
+    let mut in_poe = false;
+    for (i, line) in f.text().lines().enumerate() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_poe = t == "[tool.poe.tasks]";
+            continue;
+        }
+        if !in_poe {
+            continue;
+        }
+        if let Some(m) = TOML_KEY.captures(t)
+            && VERIFY_NAMES.contains(&&m[1])
+        {
+            out.push(Target {
+                path: f.path.clone(),
+                line: i + 1,
+                name: m[1].to_string(),
+                body: m[2].to_string(),
+            });
+        }
     }
-    Outcome::present().with_evidence(found)
+    out
+}
+
+fn tab_indented(l: &str) -> bool {
+    l.starts_with('\t')
+}
+
+fn space_indented(l: &str) -> bool {
+    l.starts_with(' ') || l.starts_with('\t')
+}
+
+fn deeper_than_task(l: &str) -> bool {
+    l.starts_with("    ")
+}
+
+/// Every verify command defined at the repo root.
+pub fn verify_targets(s: &Snapshot) -> Vec<Target> {
+    let mut out = Vec::new();
+    for f in s.files().filter(|f| f.is_root()) {
+        out.extend(match f.name() {
+            "Makefile" | "makefile" | "GNUmakefile" => blocks(f, &MAKE_TARGET, tab_indented),
+            "justfile" | "Justfile" | ".justfile" => blocks(f, &JUST_RECIPE, space_indented),
+            "Taskfile.yml" | "Taskfile.yaml" => blocks(f, &YAML_KEY, deeper_than_task),
+            "noxfile.py" => blocks(f, &NOX_SESSION, space_indented),
+            "package.json" => json_scripts(f, "scripts"),
+            "deno.json" | "deno.jsonc" => json_scripts(f, "tasks"),
+            "pyproject.toml" => poe_tasks(f),
+            _ => vec![],
+        });
+    }
+    out
+}
+
+pub fn verify(s: &Snapshot, c: &Criterion) -> Outcome {
+    let targets: Vec<Target> = verify_targets(s)
+        .into_iter()
+        .filter(|t| c.applies_to(&t.path))
+        .collect();
+    if targets.is_empty() {
+        return Outcome::absent("no single verify command (e.g. `make verify`)");
+    }
+    let evidence = |ts: &[&Target]| ts.iter().map(|t| Evidence::at(&t.path, t.line)).collect();
+    let full: Vec<&Target> = targets
+        .iter()
+        .filter(|t| TESTS.is_match(&t.body) && LINT.is_match(&t.body))
+        .collect();
+    if !full.is_empty() {
+        return Outcome::present().with_evidence(evidence(&full));
+    }
+    let all: Vec<&Target> = targets.iter().collect();
+    Outcome::value(0.5)
+        .with_evidence(evidence(&all))
+        .with_note("verify command does not run both tests and lint")
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::core::checks::testing::run;
 
+    fn v(files: &[(&str, &str)]) -> Option<f64> {
+        run("tasks.verify", &[], files).result
+    }
+
     #[test]
-    fn runners() {
+    fn verify_commands() {
         assert_eq!(
-            run("tasks.runner", &[], &[("Makefile", "test:\n")]).result,
+            v(&[("Makefile", "verify: lint test\n\nlint:\n\tcargo clippy\n")]),
             Some(1.0)
         );
         assert_eq!(
-            run(
-                "tasks.runner",
-                &[],
-                &[("package.json", r#"{"scripts":{"test":"vitest"}}"#)]
-            )
-            .result,
+            v(&[("Makefile", "verify:\n\tcargo fmt --check\n\tcargo test\n")]),
             Some(1.0)
         );
-        let placeholder = r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#;
+        assert_eq!(v(&[("Makefile", "verify:\n\tcargo test\n")]), Some(0.5));
+        assert_eq!(v(&[("Makefile", "test:\n\tcargo test\n")]), Some(0.0));
         assert_eq!(
-            run("tasks.runner", &[], &[("package.json", placeholder)]).result,
-            Some(0.0)
-        );
-        let verify = r#"{"scripts":{"fmt":"biome check","verify":"bun fmt && bun test:unit"}}"#;
-        assert_eq!(
-            run("tasks.runner", &[], &[("package.json", verify)]).result,
+            v(&[(
+                "justfile",
+                "verify *args:\n    cargo clippy\n    cargo test {{args}}\n"
+            )]),
             Some(1.0)
         );
-        let unrelated = r#"{"scripts":{"fmt":"biome check","dev":"vite"}}"#;
+        let pkg = r#"{"scripts":{"verify":"bun fmt && bun types && bun test:unit"}}"#;
+        assert_eq!(v(&[("package.json", pkg)]), Some(1.0));
         assert_eq!(
-            run("tasks.runner", &[], &[("package.json", unrelated)]).result,
+            v(&[("package.json", r#"{"scripts":{"test":"vitest"}}"#)]),
             Some(0.0)
         );
         assert_eq!(
-            run("tasks.runner", &[], &[("sub/Makefile", "")]).result,
+            v(&[(
+                "Taskfile.yml",
+                "tasks:\n  check:\n    cmds:\n      - go vet ./...\n      - go test ./...\n"
+            )]),
+            Some(1.0)
+        );
+        assert_eq!(
+            v(&[(
+                "pyproject.toml",
+                "[tool.poe.tasks]\nverify = \"ruff check && pytest\"\n"
+            )]),
+            Some(1.0)
+        );
+        assert_eq!(
+            v(&[("sub/Makefile", "verify:\n\tcargo test\n\tcargo clippy\n")]),
             Some(0.0)
+        );
+    }
+
+    #[test]
+    fn targets_carry_location() {
+        let s = Snapshot::from_texts([("Makefile", "all:\n\techo\n\nverify: test\n")]);
+        let t = verify_targets(&s);
+        assert_eq!(t.len(), 1);
+        assert_eq!(
+            (t[0].path.as_str(), t[0].line, t[0].name.as_str()),
+            ("Makefile", 4, "verify")
         );
     }
 }

@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::core::{Item, Report, Tier};
 
 /// JSON schema version. Breaking changes MUST bump the major version.
-pub const SCHEMA_VERSION: &str = "1.0.0";
+pub const SCHEMA_VERSION: &str = "2.0.0";
 
 struct Paint {
     on: bool,
@@ -36,9 +36,9 @@ impl Paint {
     }
     fn tier(&self, t: Tier, s: &str) -> String {
         match t {
-            Tier::LifesAShip => self.wrap("1;32", s),
-            Tier::ReviewMeMore => self.wrap("1;33", s),
-            Tier::WhoNeedsTests => self.wrap("1;31", s),
+            Tier::Ready => self.wrap("1;32", s),
+            Tier::Steady => self.wrap("1;33", s),
+            Tier::NotYet => self.wrap("1;31", s),
         }
     }
 }
@@ -245,22 +245,22 @@ check = "arch.functional_core"
 fix = "Move I/O out."
 
 [[criterion]]
-id = "docs.readme"
+id = "docs.architecture"
 level = "SHOULD"
-title = "README"
-check = "docs.readme"
+title = "Architecture"
+check = "docs.architecture"
 
 [[criterion]]
-id = "docs.adr"
+id = "docs.drift"
 level = "MAY"
-title = "ADRs"
-check = "docs.adr"
+title = "Drift"
+check = "docs.drift"
 applies = ["docs/**"]
 "#;
 
     fn fixture() -> (Vec<crate::core::Criterion>, Snapshot) {
         let snap = Snapshot::from_texts([
-            ("README.md", "# x\n"),
+            ("ARCHITECTURE.md", "# x\n"),
             ("src/core/a.ts", "export const a = 1;\n"),
             ("src/core/billing.ts", "\nimport fs from 'fs';\n"),
         ]);
@@ -274,11 +274,11 @@ applies = ["docs/**"]
         let expected = "\
 redd ./my-repo
 
-  64%  Review Me More
+  64%  Steady
 
   ✗ MUST    arch.functional-core  0.50  I/O in core: src/core/billing.ts:2
-  ✓ SHOULD  docs.readme           1.00
-  – MAY     docs.adr               n/a
+  ✓ SHOULD  docs.architecture     1.00
+  – MAY     docs.drift             n/a
 
   Score capped at 84: 1 MUST failing.
   Top fixes by score gain:
@@ -306,10 +306,10 @@ redd ./my-repo
     fn json_output_shape() {
         let (c, s) = fixture();
         let v: serde_json::Value = serde_json::from_str(&json(&evaluate(&s, &c), "/abs")).unwrap();
-        assert_eq!(v["version"], "1.0.0");
+        assert_eq!(v["version"], "2.0.0");
         assert_eq!(v["path"], "/abs");
         assert_eq!(v["score"], 64);
-        assert_eq!(v["tier"], "review-me-more");
+        assert_eq!(v["tier"], "steady");
         assert_eq!(v["capped"]["at"], 84);
         assert_eq!(v["capped"]["reason"], "1 MUST failing");
         assert_eq!(v["criteria"][0]["id"], "arch.functional-core");

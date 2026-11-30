@@ -1,6 +1,8 @@
 //! A small lexer that blanks out comments (and, where imports don't use
 //! strings, string literals) so checks don't match code-like text inside them.
-//! Line structure is preserved, so line numbers stay valid.
+//! It can also return the comments alone, for checks that look for markers
+//! such as lint suppressions. Line structure is preserved, so line numbers
+//! stay valid.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -32,7 +34,14 @@ impl Lang {
 struct Lexer {
     c: Vec<char>,
     i: usize,
+    /// Code, with comments (and maybe strings) blanked.
     out: String,
+    /// Comments only, with everything else blanked.
+    com: String,
+}
+
+fn blank_of(ch: char) -> char {
+    if ch == '\n' { '\n' } else { ' ' }
 }
 
 impl Lexer {
@@ -41,13 +50,24 @@ impl Lexer {
     }
 
     fn keep(&mut self) {
-        self.out.push(self.c[self.i]);
+        let ch = self.c[self.i];
+        self.out.push(ch);
+        self.com.push(blank_of(ch));
         self.i += 1;
     }
 
     fn blank(&mut self) {
-        self.out
-            .push(if self.c[self.i] == '\n' { '\n' } else { ' ' });
+        let ch = blank_of(self.c[self.i]);
+        self.out.push(ch);
+        self.com.push(ch);
+        self.i += 1;
+    }
+
+    /// A comment character: blanked in the code, kept in the comments.
+    fn comment(&mut self) {
+        let ch = self.c[self.i];
+        self.out.push(blank_of(ch));
+        self.com.push(ch);
         self.i += 1;
     }
 
@@ -57,7 +77,7 @@ impl Lexer {
 
     fn line_comment(&mut self) {
         while self.i < self.c.len() && self.c[self.i] != '\n' {
-            self.blank();
+            self.comment();
         }
     }
 
@@ -66,17 +86,17 @@ impl Lexer {
         while self.i < self.c.len() {
             if self.peek(0) == Some('/') && self.peek(1) == Some('*') {
                 depth += 1;
-                self.blank();
-                self.blank();
+                self.comment();
+                self.comment();
             } else if self.peek(0) == Some('*') && self.peek(1) == Some('/') {
                 depth -= 1;
-                self.blank();
-                self.blank();
+                self.comment();
+                self.comment();
                 if depth == 0 || !nested {
                     return;
                 }
             } else {
-                self.blank();
+                self.comment();
             }
         }
     }
@@ -161,10 +181,20 @@ impl Lexer {
 /// Returns `src` with comments blanked, and string contents blanked for
 /// languages that don't import by string.
 pub fn strip(src: &str, lang: Lang) -> String {
+    lex(src, lang).out
+}
+
+/// Returns only the comments in `src`, with code and strings blanked.
+pub fn comments(src: &str, lang: Lang) -> String {
+    lex(src, lang).com
+}
+
+fn lex(src: &str, lang: Lang) -> Lexer {
     let mut lx = Lexer {
         c: src.chars().collect(),
         i: 0,
         out: String::with_capacity(src.len()),
+        com: String::with_capacity(src.len()),
     };
     let keep = lang.keeps_strings();
     while lx.i < lx.c.len() {
@@ -195,7 +225,7 @@ pub fn strip(src: &str, lang: Lang) -> String {
             _ => lx.keep(),
         }
     }
-    lx.out
+    lx
 }
 
 #[cfg(test)]
@@ -252,6 +282,18 @@ mod tests {
         assert!(!out.contains("import sys"));
         assert!(out.contains("import re"));
         assert_eq!(out.lines().count(), 5);
+    }
+
+    #[test]
+    fn comments_only() {
+        let src = "let a = \"// x\"; // keep me\n/* and me */ let b = 1;";
+        let out = comments(src, Lang::Rust);
+        assert!(out.contains("// keep me"));
+        assert!(out.contains("/* and me */"));
+        assert!(!out.contains("let"));
+        assert!(!out.contains("// x"));
+        assert_eq!(out.lines().count(), 2);
+        assert!(comments("x = 1  # noqa\n", Lang::Python).contains("# noqa"));
     }
 
     #[test]

@@ -236,7 +236,7 @@ fix       = "Move I/O out of the core modules into shell adapters."
 
     #[test]
     fn star_does_not_cross_directories() {
-        let c = Criterion::new("x", Level::May, "docs.readme", &["*.md"]).unwrap();
+        let c = Criterion::new("x", Level::May, "docs.architecture", &["*.md"]).unwrap();
         assert!(c.applies_to("README.md"));
         assert!(!c.applies_to("docs/a.md"));
     }
@@ -256,19 +256,22 @@ fix       = "Move I/O out of the core modules into shell adapters."
                 .contains("unknown check 'nope'")
         );
         assert!(
-            err("[[criterion]]\nid='a'\nlevel='OUGHT'\ntitle='t'\ncheck='docs.readme'")
+            err("[[criterion]]\nid='a'\nlevel='OUGHT'\ntitle='t'\ncheck='docs.architecture'")
                 .contains("invalid criteria file")
         );
         assert!(
-            err("[[criterion]]\nid='a'\nlevel='MAY'\ntitle='t'\ncheck='docs.readme'\nextra=1")
-                .contains("invalid criteria file")
+            err(
+                "[[criterion]]\nid='a'\nlevel='MAY'\ntitle='t'\ncheck='docs.architecture'\nextra=1"
+            )
+            .contains("invalid criteria file")
         );
         assert!(
-            err("[[criterion]]\nid='A B'\nlevel='MAY'\ntitle='t'\ncheck='docs.readme'")
+            err("[[criterion]]\nid='A B'\nlevel='MAY'\ntitle='t'\ncheck='docs.architecture'")
                 .contains("must be non-empty")
         );
-        assert!(err("[[criterion]]\nid='a'\nlevel='MAY'\ntitle='t'\ncheck='docs.readme'\napplies=['a/{b']").contains("invalid applies glob"));
-        let dup = "[[criterion]]\nid='a'\nlevel='MAY'\ntitle='t'\ncheck='docs.readme'\n".repeat(2);
+        assert!(err("[[criterion]]\nid='a'\nlevel='MAY'\ntitle='t'\ncheck='docs.architecture'\napplies=['a/{b']").contains("invalid applies glob"));
+        let dup =
+            "[[criterion]]\nid='a'\nlevel='MAY'\ntitle='t'\ncheck='docs.architecture'\n".repeat(2);
         assert!(err(&dup).contains("duplicate criterion id 'a'"));
     }
 

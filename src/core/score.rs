@@ -88,7 +88,7 @@ mod tests {
         let s = compute(&[(Must, Some(1.0)), (Should, Some(1.0)), (May, None)]);
         assert_eq!(s.value, 100);
         assert_eq!(s.cap, None);
-        assert_eq!(s.tier, Tier::LifesAShip);
+        assert_eq!(s.tier, Tier::Ready);
     }
 
     #[test]
@@ -96,7 +96,7 @@ mod tests {
         // (2*1 + 1*0) / 3 = 66.67
         let s = compute(&[(Should, Some(1.0)), (May, Some(0.0))]);
         assert_eq!(s.value, 66);
-        assert_eq!(s.tier, Tier::ReviewMeMore);
+        assert_eq!(s.tier, Tier::Steady);
     }
 
     #[test]
@@ -158,5 +158,88 @@ mod tests {
         // 0.1-based results that sum with float error.
         let r = vec![(May, Some(0.7)), (May, Some(1.0)), (May, Some(0.85))];
         assert_eq!(compute(&r).value, 85);
+    }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn level() -> impl Strategy<Value = Level> {
+            prop_oneof![
+                Just(Must),
+                Just(MustNot),
+                Just(Should),
+                Just(ShouldNot),
+                Just(May)
+            ]
+        }
+
+        fn result() -> impl Strategy<Value = Option<f64>> {
+            prop_oneof![
+                1 => Just(None),
+                1 => Just(Some(0.0)),
+                2 => Just(Some(1.0)),
+                4 => (0.0..=1.0_f64).prop_map(Some),
+            ]
+        }
+
+        fn results() -> impl Strategy<Value = Vec<(Level, Option<f64>)>> {
+            prop::collection::vec((level(), result()), 0..30)
+        }
+
+        fn musts_below(rs: &[(Level, Option<f64>)], bar: f64) -> usize {
+            rs.iter()
+                .filter(|(l, r)| l.is_must() && r.is_some_and(|r| r < bar))
+                .count()
+        }
+
+        proptest! {
+            #[test]
+            fn score_is_a_percentage_and_tier_follows_it(rs in results()) {
+                let s = compute(&rs);
+                prop_assert!(s.value <= 100);
+                prop_assert_eq!(s.tier, Tier::from_score(s.value));
+            }
+
+            #[test]
+            fn a_failing_must_blocks_the_top_tier(rs in results()) {
+                let s = compute(&rs);
+                if musts_below(&rs, 1.0) > 0 {
+                    prop_assert!(s.value <= 84);
+                    prop_assert_ne!(s.tier, Tier::Ready);
+                }
+            }
+
+            #[test]
+            fn a_zeroed_or_third_failing_must_caps_at_59(rs in results()) {
+                let s = compute(&rs);
+                let zeroed = rs.iter().any(|(l, r)| l.is_must() && *r == Some(0.0));
+                if zeroed || musts_below(&rs, 1.0) >= 3 {
+                    prop_assert!(s.value <= 59);
+                }
+            }
+
+            #[test]
+            fn raising_a_result_never_lowers_the_score(
+                rs in results(),
+                i in any::<prop::sample::Index>(),
+                to in 0.0..=1.0_f64,
+            ) {
+                prop_assume!(!rs.is_empty());
+                let i = i.index(rs.len());
+                let Some(from) = rs[i].1 else { return Ok(()) };
+                prop_assume!(to >= from);
+                let mut raised = rs.clone();
+                raised[i].1 = Some(to);
+                prop_assert!(compute(&raised).value >= compute(&rs).value);
+            }
+
+            #[test]
+            fn na_results_do_not_count(rs in results(), l in level()) {
+                let mut with_na = rs.clone();
+                with_na.push((l, None));
+                prop_assert_eq!(compute(&with_na), compute(&rs));
+            }
+        }
     }
 }

@@ -14,12 +14,11 @@ redd <path> [options]
 |---|---|
 | `<path>` | Repo root to score. Defaults to `.`. |
 | `--format text\|json` | Output format. Defaults to `text`. |
-| `--min <pct\|tier>` | Exit non-zero below this score or tier. For CI. |
 | `--criteria <file>` | Use this criteria set instead of the built-in one. |
 | `--explain` | Show evidence and a fix hint for every criterion. |
 | `--no-color` | Plain output. |
 
-Exit codes: `0` success, `1` below `--min`, `2` usage or config error, `3` internal error.
+Exit codes: `0` success, whatever the score, `2` usage or config error, `3` internal error.
 
 ## 2. Guarantees
 
@@ -31,7 +30,36 @@ Exit codes: `0` success, `1` below `--min`, `2` usage or config error, `3` inter
 
 ## 3. Criteria
 
-The precise criteria will be supplied later. Each criterion is data, not code:
+An agent can work unsupervised only when it can check its own work and get the same result every time. The built-in set (`criteria/default.toml`) scores the two halves of that: the codebase and the agent harness.
+
+| Criterion | Level | Passes when |
+|---|---|---|
+| `arch.functional-core` | MUST | A `core/` or `domain/` module exists and does no I/O. |
+| `arch.deterministic-core` | MUST NOT | The core reads a clock, a random source or an ID generator. |
+| `arch.core-independent` | MUST NOT | The core imports first-party code from outside the core. |
+| `docs.architecture` | MUST | `ARCHITECTURE.md` exists. |
+| `docs.domain` | SHOULD | `DOMAIN.md` exists. |
+| `docs.no-drift` | MUST | Every path and code-shaped identifier in a code span in `ARCHITECTURE.md` and `DOMAIN.md` exists in the repo. |
+| `types.strict` | MUST | Every language in use is type-checked in strict mode. |
+| `lint.no-suppressions` | MUST NOT | Source files switch off the linter or type checker inline. |
+| `test.present` | MUST | Automated tests exist. |
+| `test.property` | SHOULD | Property-based tests exist. |
+| `test.mutation` | SHOULD | CI runs mutation tests. |
+| `test.no-retries` | MUST NOT | Tests or test config retry failing tests. |
+| `verify.one-command` | MUST | One root command, such as `make verify`, runs lint and tests. |
+| `ci.verify` | MUST | CI runs the tests on every pull request. |
+| `ci.pinned-actions` | SHOULD | Every `uses:` in GitHub-style workflows is pinned to a full commit SHA. |
+| `deps.lockfile` | SHOULD | Each package manifest has a committed lockfile. |
+| `secrets.none` | MUST NOT | Credentials, tokens, private keys or `.env` files are committed. |
+| `agents.instructions` | MUST | `AGENTS.md` or `CLAUDE.md` at the root names the verify command. |
+| `agents.single-source` | SHOULD NOT | Instruction files for different agents copy each other. |
+| `agents.guardrails` | MUST | Committed harness config limits destructive actions with permission rules, hooks or a sandbox. |
+| `agents.worktree-isolation` | SHOULD | Agents are made to work in a git worktree. |
+| `agents.rules-owned` | SHOULD | CODEOWNERS assigns every agent instruction and harness config file to an owner. |
+
+For `NOT` levels, "passes when" describes what the check detects, and the criterion passes when it is absent. Many checks give partial credit, such as the share of core files that do I/O. `--explain` shows the evidence behind each result.
+
+Each criterion is data, not code:
 
 ```toml
 [[criterion]]
@@ -75,9 +103,9 @@ A failed MUST caps the score, so a repo can never reach the top tier while any M
 
 | Score | Tier | Meaning |
 |---|---|---|
-| 85–100 | **Life's a Ship** | Agents can plan, change, check and ship on their own. Humans set direction only. |
-| 60–84 | **Review Me More** | Agents are productive but need a human to review, unblock or approve at key points. |
-| 0–59 | **Who Needs Tests** | Unsupervised agents are likely to cause silent regressions or unsafe changes. Fix MUSTs first. |
+| 85–100 | **Ready** | Agents can plan, change, check and ship on their own. Humans set direction only. |
+| 60–84 | **Steady** | Agents are productive but need a human to review, unblock or approve at key points. |
+| 0–59 | **Not Yet** | Unsupervised agents are likely to cause silent regressions or unsafe changes. Fix MUSTs first. |
 
 ## 6. Output
 
@@ -86,11 +114,11 @@ A failed MUST caps the score, so a repo can never reach the top tier while any M
 ```
 redd ./my-repo
 
-  72%  Review Me More
+  72%  Steady
 
   ✗ MUST    arch.functional-core     0.60  I/O in core: src/core/billing.ts:41
-  ✓ SHOULD  test.fast-suite          1.00
-  – MAY     docs.adr                 n/a
+  ✓ SHOULD  test.property            1.00
+  – SHOULD  ci.pinned-actions         n/a
   ...
 
   Score capped at 84: 1 MUST failing.
@@ -105,10 +133,10 @@ redd ./my-repo
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "path": "/abs/path",
   "score": 72,
-  "tier": "review-me-more",
+  "tier": "steady",
   "capped": { "at": 84, "reason": "1 MUST failing" },
   "criteria": [
     { "id": "arch.functional-core", "level": "MUST", "result": 0.6,
@@ -134,3 +162,4 @@ The JSON schema is versioned. Breaking changes MUST bump the major version.
 - Auto-fixing.
 - LLM-based judgement. Checks are static and deterministic.
 - Remote repos or URLs. Clone the repo first.
+- CI gating. `redd` is a one-off survey, so it exits `0` whatever the score.
