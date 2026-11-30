@@ -60,7 +60,7 @@ fn uses_property_testing(f: &File) -> bool {
     let code = strip(f.text(), lang);
     match lang {
         Lang::Rust => PROPERTY_USE_RUST.is_match(&code),
-        Lang::Js => PROPERTY_USE_JS.is_match(&code),
+        Lang::Js | Lang::Markup => PROPERTY_USE_JS.is_match(&code),
         Lang::Python => PROPERTY_USE_PY.is_match(&code),
         Lang::Go => PROPERTY_USE_GO.is_match(&code),
     }
@@ -149,6 +149,7 @@ static RETRY_IN_TESTS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"\bretryTimes\s*\(|\.retries\s*\(\s*[1-9]",
         r#"|\bretry["']?\s*:\s*[1-9]|\bretries["']?\s*:\s*(?:[1-9]|\{)"#,
+        r#"|\bretr(?:y|ies)["']?\s*:[^,;}\n]*\?[^,;}\n]*[1-9]"#,
         r"|@pytest\.mark\.flaky\b|@flaky\b",
     ))
     .unwrap()
@@ -157,6 +158,7 @@ static RETRY_IN_TESTS: LazyLock<Regex> = LazyLock::new(|| {
 static RETRY_IN_CONFIG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"\bretryTimes\s*\(|\bretry["']?\s*:\s*[1-9]|\bretries["']?\s*:\s*(?:[1-9]|\{)"#,
+        r#"|\bretr(?:y|ies)["']?\s*:[^,;}\n]*\?[^,;}\n]*[1-9]"#,
         r"|\bretries\s*=\s*(?:[1-9]|\{)",
         r"|--retries?[= ]+[1-9]|--reruns\b|\bpytest-rerunfailures\b|(?m:^\s*flaky\b)",
         r"|--rerun-fails\b|\bnick-fields/retry\b|\bretry-on-failure\b",
@@ -288,6 +290,85 @@ mod tests {
     }
 
     #[test]
+    fn manifests_declare_property_libraries() {
+        for p in [
+            "package.json",
+            "Cargo.toml",
+            "pyproject.toml",
+            "setup.cfg",
+            "Pipfile",
+            "go.mod",
+            "requirements-dev.txt",
+        ] {
+            assert!(is_manifest(&File::new(p, "")), "{p}");
+        }
+        for p in ["README.md", "requirements.md", "src/app.ts"] {
+            assert!(!is_manifest(&File::new(p, "")), "{p}");
+        }
+        let p = |files: &[(&str, &str)]| run("test.property", &[], files).result;
+        assert_eq!(
+            p(&[("package.json", r#"{"devDependencies":{"vitest":"1"}}"#)]),
+            Some(0.0)
+        );
+        assert_eq!(p(&[("NOTES.md", "\"fast-check\": is great\n")]), Some(0.0));
+    }
+
+    #[test]
+    fn mutation_config_files() {
+        for (path, text) in [
+            ("stryker.conf.js", ""),
+            ("stryker.config.mjs", ""),
+            (".stryker.conf.json", ""),
+            (".cargo/mutants.toml", ""),
+            ("mutants.toml", ""),
+            (".gremlins.yaml", ""),
+            (".gremlins.yml", ""),
+            ("pyproject.toml", "[tool.mutmut]\n"),
+            ("setup.cfg", "[mutmut]\n"),
+            ("pom.xml", "<artifactId>pitest-maven</artifactId>"),
+            ("build.gradle.kts", "id(\"info.solidsoft.pitest\")"),
+        ] {
+            assert!(is_mutation_config(&File::new(path, text)), "{path}");
+        }
+        for (path, text) in [
+            ("pyproject.toml", "[tool.pytest]\n"),
+            ("setup.cfg", "[flake8]\n"),
+            ("pom.xml", "<artifactId>junit</artifactId>"),
+            ("notes.toml", "[tool.mutmut]\n"),
+            ("notes.cfg", "[mutmut]\n"),
+            ("notes.xml", "pitest"),
+        ] {
+            assert!(!is_mutation_config(&File::new(path, text)), "{path}");
+        }
+        let m = |files: &[(&str, &str)]| run("test.mutation", &[], files).result;
+        assert_eq!(m(&[("Makefile", "test:\n\tcargo test\n")]), Some(0.0));
+        assert_eq!(m(&[("README.md", "We like mutation tests.\n")]), Some(0.0));
+    }
+
+    #[test]
+    fn only_test_config_files_are_scanned_for_retries() {
+        let r = |path: &str, text: &str| run("test.retries", &[], &[(path, text)]).result;
+        assert_eq!(
+            r("jest.setup.ts", "export const opts = { retries: 2 };\n"),
+            Some(0.0)
+        );
+        assert_eq!(
+            r("app.config.ts", "export default { retries: 2 };\n"),
+            Some(0.0)
+        );
+        assert_eq!(
+            r(
+                "vitest.config.ts",
+                "export default { test: { retry: 2 } };\n"
+            ),
+            Some(1.0)
+        );
+        assert_eq!(r("requirements-dev.txt", "flaky\n"), Some(1.0));
+        assert_eq!(r("requirements.md", "flaky\n"), Some(0.0));
+        assert_eq!(r("constraints.txt", "flaky\n"), Some(0.0));
+    }
+
+    #[test]
     fn retries_in_tests_and_config() {
         let r = |files: &[(&str, &str)]| run("test.retries", &[], files);
         assert_eq!(
@@ -328,6 +409,27 @@ mod tests {
         );
         assert_eq!(
             r(&[("playwright.config.ts", "export default { retries: 0 };\n")]).result,
+            Some(0.0)
+        );
+        let ci_only = "export default defineConfig({\n  retries: process.env.CI ? 2 : 0,\n});\n";
+        assert_eq!(
+            r(&[("playwright.config.ts", ci_only)]).evidence,
+            vec![Evidence::at("playwright.config.ts", 2)]
+        );
+        assert_eq!(
+            r(&[(
+                "tests/a.spec.ts",
+                "test.describe.configure({ retries: isCI ? 0 : 3 });\n"
+            )])
+            .result,
+            Some(1.0)
+        );
+        assert_eq!(
+            r(&[(
+                "playwright.config.ts",
+                "export default { retries: process.env.CI ? 0 : 0 };\n"
+            )])
+            .result,
             Some(0.0)
         );
         assert_eq!(

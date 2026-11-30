@@ -5,7 +5,15 @@ use super::{Evidence, Outcome};
 use crate::core::criteria::Criterion;
 use crate::core::snapshot::Snapshot;
 
-const TEST_DIRS: &[&str] = &["test", "tests", "__tests__", "spec", "specs", "testing"];
+const TEST_DIRS: &[&str] = &[
+    "test",
+    "tests",
+    "__tests__",
+    "spec",
+    "specs",
+    "testing",
+    "e2e",
+];
 
 const SOURCE_EXTS: &[&str] = &[
     "rs", "go", "py", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "java", "kt", "kts",
@@ -32,6 +40,7 @@ pub fn is_test_path(path: &str) -> bool {
         || stem.starts_with("test_")
         || stem.ends_with(".test")
         || stem.ends_with(".spec")
+        || stem.ends_with(".cy")
         || stem.ends_with("_spec")
         || stem.ends_with("Test")
         || stem.ends_with("Tests")
@@ -72,7 +81,14 @@ mod tests {
             "a.spec.js",
             "tests/cli.rs",
             "src/test/java/FooTest.java",
+            "lib/a_spec.rb",
+            "src/FooTest.java",
+            "src/FooTests.swift",
+            "src/FooSpec.scala",
+            "src/login.cy.ts",
             "spec/a_spec.rb",
+            "cypress/e2e/login.cy.ts",
+            "e2e/checkout.ts",
         ] {
             assert!(is_test_path(p), "{p}");
         }

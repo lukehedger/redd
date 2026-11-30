@@ -4,6 +4,10 @@
 //! such as lint suppressions. Line structure is preserved, so line numbers
 //! stay valid.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Rust,
@@ -11,6 +15,9 @@ pub enum Lang {
     Js,
     Go,
     Python,
+    /// JavaScript or TypeScript in the script blocks of a `.vue`, `.svelte`
+    /// or `.astro` component, and in Astro's frontmatter.
+    Markup,
 }
 
 impl Lang {
@@ -21,13 +28,14 @@ impl Lang {
             "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Lang::Js),
             "go" => Some(Lang::Go),
             "py" | "pyi" => Some(Lang::Python),
+            "vue" | "svelte" | "astro" => Some(Lang::Markup),
             _ => None,
         }
     }
 
     /// JS and Go import modules by string, so their strings are kept.
     fn keeps_strings(self) -> bool {
-        matches!(self, Lang::Js | Lang::Go)
+        matches!(self, Lang::Js | Lang::Go | Lang::Markup)
     }
 }
 
@@ -189,7 +197,35 @@ pub fn comments(src: &str, lang: Lang) -> String {
     lex(src, lang).com
 }
 
+static SCRIPT_BLOCK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*>(.*?)</script\s*>").unwrap());
+static FRONTMATTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)\A---[^\n]*\n(.*?)\n---").unwrap());
+
+/// `src` with everything outside its script blocks and frontmatter blanked,
+/// so line and column positions stay the same.
+pub fn script_blocks(src: &str) -> String {
+    let keep: Vec<(usize, usize)> = SCRIPT_BLOCK
+        .captures_iter(src)
+        .chain(FRONTMATTER.captures(src))
+        .filter_map(|m| m.get(1))
+        .map(|m| (m.start(), m.end()))
+        .collect();
+    src.char_indices()
+        .map(|(i, ch)| {
+            if keep.iter().any(|&(a, b)| i >= a && i < b) {
+                ch
+            } else {
+                blank_of(ch)
+            }
+        })
+        .collect()
+}
+
 fn lex(src: &str, lang: Lang) -> Lexer {
+    if lang == Lang::Markup {
+        return lex(&script_blocks(src), Lang::Js);
+    }
     let mut lx = Lexer {
         c: src.chars().collect(),
         i: 0,
@@ -238,6 +274,9 @@ mod tests {
         assert_eq!(Lang::of("x.tsx"), Some(Lang::Js));
         assert_eq!(Lang::of("x.py"), Some(Lang::Python));
         assert_eq!(Lang::of("main.go"), Some(Lang::Go));
+        assert_eq!(Lang::of("src/App.vue"), Some(Lang::Markup));
+        assert_eq!(Lang::of("src/routes/+page.svelte"), Some(Lang::Markup));
+        assert_eq!(Lang::of("src/pages/index.astro"), Some(Lang::Markup));
         assert_eq!(Lang::of("README.md"), None);
         assert_eq!(Lang::of("Makefile"), None);
     }
@@ -294,6 +333,75 @@ mod tests {
         assert!(!out.contains("// x"));
         assert_eq!(out.lines().count(), 2);
         assert!(comments("x = 1  # noqa\n", Lang::Python).contains("# noqa"));
+    }
+
+    #[test]
+    fn unterminated_tokens_do_not_panic() {
+        assert_eq!(strip("/* open", Lang::Js), "       ");
+        assert_eq!(strip("x = \"\"\"open", Lang::Python), "x = \"\"\"    ");
+        assert_eq!(strip("let s = r#\"open", Lang::Rust), "let s = r#\"    ");
+    }
+
+    #[test]
+    fn trailing_escape_and_raw_string_after_a_space() {
+        assert_eq!(strip("x = \"a\\", Lang::Python), "x = \"  ");
+        assert_eq!(strip(" r#\"a\"b\"#", Lang::Rust), " r#\"   \"#");
+    }
+
+    #[test]
+    fn script_blocks_keep_exactly_the_script() {
+        assert_eq!(script_blocks("<script>x</script>"), "        x         ");
+    }
+
+    #[test]
+    fn single_line_strings_end_at_the_newline() {
+        let out = strip("x = 'abc\nimport os\n", Lang::Python);
+        assert_eq!(out, "x = '   \nimport os\n");
+        let out = strip("x = ''\nimport os\n", Lang::Python);
+        assert!(out.contains("import os"), "{out}");
+    }
+
+    #[test]
+    fn rust_raw_string_prefixes() {
+        assert_eq!(strip("r#\"a\"b\"#;", Lang::Rust), "r#\"   \"#;");
+        assert_eq!(strip("br#\"a\"b\"#", Lang::Rust), "br#\"   \"#");
+        // After an identifier character, `r` does not start a raw string.
+        assert_eq!(strip("xr#\"a\"b\"#", Lang::Rust), "xr#\" \"b\" ");
+        assert_eq!(strip("_r#\"a\"b\"#", Lang::Rust), "_r#\" \"b\" ");
+    }
+
+    #[test]
+    fn language_specific_tokens() {
+        assert!(strip("x = a // b  # c\nimport os\n", Lang::Python).contains("a // b"));
+        let js = "const a = '// x'; f();";
+        assert_eq!(strip(js, Lang::Js), js);
+        let tpl = "const u = `//x`; f();";
+        assert_eq!(strip(tpl, Lang::Js), tpl);
+        assert!(strip("/* a /* b */ f() */", Lang::Js).contains("f()"));
+        let go = strip("c := '\"' // import \"os\"\nx := 1", Lang::Go);
+        assert!(!go.contains("import"), "{go}");
+    }
+
+    #[test]
+    fn markup_keeps_only_scripts() {
+        let vue = "<template>\n  <a href=\"//x\">it's fetch(url)</a>\n</template>\n<script setup lang=\"ts\">\nconst r = await fetch(url); // @ts-ignore\n</script>\n";
+        let code = strip(vue, Lang::Markup);
+        assert_eq!(code.lines().count(), vue.lines().count());
+        assert!(!code.lines().nth(1).unwrap().contains("fetch"), "{code}");
+        assert!(code.lines().nth(4).unwrap().contains("await fetch(url);"));
+        assert!(
+            comments(vue, Lang::Markup)
+                .lines()
+                .nth(4)
+                .unwrap()
+                .contains("@ts-ignore")
+        );
+        let astro = "---\nimport db from '../shell/db';\n---\n<h1>{title}</h1>\n<script>\nconsole.log(1)\n</script>\n";
+        let code = strip(astro, Lang::Markup);
+        assert!(code.lines().nth(1).unwrap().contains("import db"));
+        assert!(!code.contains("<h1>"));
+        assert!(code.lines().nth(5).unwrap().contains("console.log(1)"));
+        assert_eq!(script_blocks("<p>no script</p>"), "                ");
     }
 
     #[test]

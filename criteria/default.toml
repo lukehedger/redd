@@ -16,8 +16,8 @@ title     = "Imperative shell / functional core"
 statement = "Application MUST use the imperative shell/functional core pattern. All business logic and invariants live in the core, and the core does no I/O."
 rationale = "Agents can change pure code and test it without side effects."
 check     = "arch.functional_core"
-applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
-fix       = "Put business logic in a core/ (or domain/) module and move I/O out of it into shell adapters."
+applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,svelte,astro}"]
+fix       = "Put business logic in a core/ (or domain/) module and move I/O out of it into shell adapters. In a frontend app, move pure logic out of components, hooks and src/lib into src/core/."
 
 [[criterion]]
 id        = "arch.deterministic-core"
@@ -26,7 +26,7 @@ title     = "Deterministic core"
 statement = "The core MUST NOT read a clock, a random source or an ID generator."
 rationale = "The same state and input must always give the same decision, so an agent's tests give the same answer every run."
 check     = "arch.nondeterminism"
-applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,svelte,astro}"]
 fix       = "Generate times, random values and IDs in the shell and pass them into the core as arguments."
 
 [[criterion]]
@@ -36,7 +36,7 @@ title     = "Core depends on nothing outside it"
 statement = "The core MUST NOT import first-party code from outside the core."
 rationale = "A core that reaches into the shell drags I/O and its failure modes into every decision, and an agent can no longer test it alone."
 check     = "arch.outward_imports"
-applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,svelte,astro}"]
 fix       = "Invert the dependency: the shell imports the core and passes it what it needs."
 
 [[criterion]]
@@ -75,7 +75,7 @@ title     = "Strict static types"
 statement = "Code MUST be type-checked in strict mode."
 rationale = "A strict type checker catches whole classes of agent mistakes before a test runs."
 check     = "types.strict"
-applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,svelte,astro}"]
 fix       = "Set \"strict\": true in tsconfig.json, or strict mode in mypy or pyright."
 
 [[criterion]]
@@ -85,7 +85,7 @@ title     = "No inline suppressions"
 statement = "Code MUST NOT switch off the linter or type checker inline (`@ts-ignore`, `eslint-disable`, `# type: ignore`, `# noqa`, `//nolint`, `#[allow(...)]`)."
 rationale = "A suppression is how an agent gets a change through a check instead of fixing it."
 check     = "lint.suppressions"
-applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,svelte,astro}"]
 fix       = "Fix what the tool reports. If a rule is wrong for the repo, change it in the tool's config with a reason."
 
 [[criterion]]

@@ -30,12 +30,22 @@ static SECRET: LazyLock<Regex> = LazyLock::new(|| {
         r"|\bgithub_pat_[A-Za-z0-9_]{22,}\b",
         r"|\bxox[abprs]-[A-Za-z0-9-]{10,}\b",
         r"|\b[rs]k_live_[A-Za-z0-9]{20,}\b",
-        r"|\bAIza[0-9A-Za-z_-]{35}\b",
         r"|\bsk-ant-[A-Za-z0-9_-]{20,}",
         r"|\bsk-(?:proj-)?[A-Za-z0-9]{40,}\b",
     ))
     .unwrap()
 });
+
+/// Google API keys. Firebase web config holds one that is public by design,
+/// so a key in a file that configures Firebase does not count.
+static GOOGLE_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bAIza[0-9A-Za-z_-]{35}\b").unwrap());
+
+fn configures_firebase(text: &str) -> bool {
+    text.contains("firebaseapp.com")
+        || text.contains("initializeApp")
+        || text.contains("firebaseConfig")
+}
 
 fn is_secret_file(f: &File) -> bool {
     let name = f.name();
@@ -53,8 +63,9 @@ pub fn committed(s: &Snapshot, c: &Criterion) -> Outcome {
             found.push(Evidence::file(&f.path));
             continue;
         }
+        let firebase = configures_firebase(f.text());
         for (i, line) in f.text().lines().enumerate() {
-            if SECRET.is_match(line) {
+            if SECRET.is_match(line) || (!firebase && GOOGLE_KEY.is_match(line)) {
                 found.push(Evidence::at(&f.path, i + 1));
             }
         }
@@ -98,6 +109,24 @@ mod tests {
                 Evidence::at("config.py", 2),
                 Evidence::at("deploy/key.pem", 1)
             ]
+        );
+    }
+
+    #[test]
+    fn google_keys_outside_firebase_config() {
+        let key = format!("{}{}", "AIza", "B".repeat(35));
+        let maps = format!("const MAPS_KEY = '{key}';\n");
+        let o = run("secrets.committed", &[], &[("src/maps.ts", &maps)]);
+        assert_eq!(o.evidence, vec![Evidence::at("src/maps.ts", 1)]);
+        let firebase = format!(
+            "const firebaseConfig = {{\n  apiKey: '{key}',\n  authDomain: 'demo.firebaseapp.com',\n}};\n"
+        );
+        let o = run("secrets.committed", &[], &[("src/firebase.ts", &firebase)]);
+        assert_eq!(o.result, Some(0.0));
+        let init = format!("initializeApp({{ apiKey: '{key}' }});\n");
+        assert_eq!(
+            run("secrets.committed", &[], &[("src/fb.ts", &init)]).result,
+            Some(0.0)
         );
     }
 
