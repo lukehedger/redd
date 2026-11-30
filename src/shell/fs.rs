@@ -133,8 +133,9 @@ fn read_text(path: &Path, size: u64) -> Option<String> {
 }
 
 /// Walks `root`, honouring `.gitignore` files inside it (and only those, so
-/// results don't depend on machine-local git config).
-pub fn snapshot(root: &Path) -> io::Result<Snapshot> {
+/// results don't depend on machine-local git config). Calls `on_file` with the
+/// running count of files kept.
+pub fn snapshot(root: &Path, mut on_file: impl FnMut(usize)) -> io::Result<Snapshot> {
     let walker = WalkBuilder::new(root)
         .standard_filters(false)
         .git_ignore(true)
@@ -170,6 +171,7 @@ pub fn snapshot(root: &Path) -> io::Result<Snapshot> {
             continue;
         }
         files.push(File { path, size, text });
+        on_file(files.len());
     }
     Ok(Snapshot::new(files))
 }

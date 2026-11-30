@@ -13,6 +13,6 @@ pub mod tier;
 
 pub use criteria::Criterion;
 pub use level::Level;
-pub use report::{Item, Report, evaluate};
+pub use report::{Item, Report, assemble, evaluate, evaluate_one};
 pub use snapshot::{File, Snapshot};
 pub use tier::Tier;

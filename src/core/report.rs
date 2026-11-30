@@ -78,7 +78,8 @@ fn round(r: f64) -> f64 {
     (r * 10_000.0).round() / 10_000.0
 }
 
-fn evaluate_one<'a>(snapshot: &Snapshot, c: &'a Criterion) -> Item<'a> {
+/// Evaluates one criterion. Its `gain` is 0 until [`assemble`] sets it.
+pub fn evaluate_one<'a>(snapshot: &Snapshot, c: &'a Criterion) -> Item<'a> {
     let in_scope = !c.has_applies() || snapshot.files().any(|f| c.applies_to(&f.path));
     let outcome = match checks::lookup(&c.check) {
         Some(check) if in_scope => check(snapshot, c),
@@ -97,8 +98,14 @@ fn evaluate_one<'a>(snapshot: &Snapshot, c: &'a Criterion) -> Item<'a> {
     }
 }
 
+/// Evaluates every criterion and assembles the report.
 pub fn evaluate<'a>(snapshot: &Snapshot, criteria: &'a [Criterion]) -> Report<'a> {
-    let mut items: Vec<Item> = criteria.iter().map(|c| evaluate_one(snapshot, c)).collect();
+    assemble(criteria.iter().map(|c| evaluate_one(snapshot, c)).collect())
+}
+
+/// Scores items from [`evaluate_one`], in criteria-set order, and sets each
+/// failure's gain.
+pub fn assemble(mut items: Vec<Item<'_>>) -> Report<'_> {
     let results: Vec<_> = items
         .iter()
         .map(|it| (it.criterion.level, it.result))
@@ -186,6 +193,14 @@ applies = ["docs/**"]
             .map(|i| i.criterion.id.as_str())
             .collect();
         assert_eq!(fixes, vec!["arch.functional-core"]);
+    }
+
+    #[test]
+    fn evaluate_is_assemble_over_evaluate_one() {
+        let criteria = parse(SET).unwrap();
+        let snap = Snapshot::from_texts([("src/core/billing.ts", "import fs from 'fs';\n")]);
+        let items = criteria.iter().map(|c| evaluate_one(&snap, c)).collect();
+        assert_eq!(assemble(items), evaluate(&snap, &criteria));
     }
 
     #[test]

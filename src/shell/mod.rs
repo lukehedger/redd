@@ -7,10 +7,11 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use crate::core::{criteria, evaluate};
+use crate::core::{assemble, criteria, evaluate_one};
 
 pub mod cli;
 pub mod fs;
+pub mod progress;
 pub mod render;
 
 use cli::{Args, Format};
@@ -90,10 +91,20 @@ fn execute(args: &Args) -> Result<ExitCode, Failure> {
         .path
         .canonicalize()
         .map_err(|e| Failure::Usage(format!("cannot resolve {}: {e}", args.path.display())))?;
-    let snapshot = fs::snapshot(&root)
+    let mut progress = progress::Progress::start();
+    let snapshot = fs::snapshot(&root, |n| progress.file(n))
         .map_err(|e| Failure::Internal(format!("reading {}: {e}", root.display())))?;
 
-    let report = evaluate(&snapshot, &criteria);
+    let items = criteria
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            progress.check(i, criteria.len(), &c.id);
+            evaluate_one(&snapshot, c)
+        })
+        .collect();
+    let report = assemble(items);
+    progress.finish();
     let out = match args.format {
         Format::Text => render::text(
             &report,

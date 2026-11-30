@@ -20,6 +20,8 @@ redd <path> [options]
 
 Exit codes: `0` success, whatever the score, `2` usage or config error, `3` internal error.
 
+When stderr is a terminal and a run takes longer than 250 ms, `redd` shows a one-line progress indicator on stderr and erases it before printing the report. It never writes progress to stdout.
+
 ## 2. Guarantees
 
 - MUST be read-only. It never changes, builds, installs or runs code in the target repo.

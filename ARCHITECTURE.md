@@ -21,7 +21,7 @@ If a change genuinely needs a rule to change, update this document in the same c
 - `src/core/checks/` holds one pure function per check, of type `Check`. `src/core/checks/mod.rs` registers each one in `REGISTRY`, sorted by name.
 - `src/core/checks/lexer.rs` blanks comments and strings, so checks match code rather than text that mentions it.
 - `src/core/report.rs` evaluates every criterion and orders the results. `src/core/score.rs` applies weights and caps. `src/core/tier.rs` maps a score to a tier.
-- `src/shell/cli.rs` defines the arguments. `src/shell/fs.rs` walks the repo. `src/shell/render.rs` writes text and JSON. `src/shell/mod.rs` wires them together and maps failures to exit codes.
+- `src/shell/cli.rs` defines the arguments. `src/shell/fs.rs` walks the repo. `src/shell/progress.rs` draws the progress line on stderr. `src/shell/render.rs` writes text and JSON. `src/shell/mod.rs` wires them together, runs `evaluate_one` per criterion so it can report progress, and maps failures to exit codes.
 - `criteria/default.toml` is the built-in criteria set, compiled into the binary.
 
 ## Rules
