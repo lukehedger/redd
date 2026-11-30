@@ -283,4 +283,12 @@ fix       = "Move I/O out of the core modules into shell adapters."
         assert_eq!(c[0].level, Level::MustNot);
         assert!(!c[0].has_applies());
     }
+
+    #[test]
+    fn equality_compares_fields() {
+        let a = Criterion::new("a", Level::May, "test.present", &[]).unwrap();
+        let b = Criterion::new("b", Level::May, "test.present", &[]).unwrap();
+        assert_eq!(a, a.clone());
+        assert_ne!(a, b);
+    }
 }

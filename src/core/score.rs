@@ -16,7 +16,8 @@ impl Cap {
     pub fn reason(&self) -> String {
         let s = if self.failing == 1 { "" } else { "s" };
         let mut r = format!("{} MUST{s} failing", self.failing);
-        if self.at == 59 && self.zeroed > 0 && self.failing < 3 {
+        // At 59 with fewer than three failing, a MUST must be at 0.0.
+        if self.at == 59 && self.failing < 3 {
             r.push_str(&format!(", {} at 0.0", self.zeroed));
         }
         r
@@ -241,5 +242,13 @@ mod tests {
                 prop_assert_eq!(compute(&with_na), compute(&rs));
             }
         }
+    }
+
+    #[test]
+    fn cap_reason_mentions_zeroes_only_below_three_failing() {
+        let s = compute(&[(Must, Some(0.0)), (Must, Some(0.5)), (Must, Some(0.5))]);
+        assert_eq!(s.cap.unwrap().reason(), "3 MUSTs failing");
+        let s = compute(&[(Must, Some(0.0)), (Must, Some(0.5))]);
+        assert_eq!(s.cap.unwrap().reason(), "2 MUSTs failing, 1 at 0.0");
     }
 }

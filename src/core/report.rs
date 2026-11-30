@@ -198,4 +198,20 @@ applies = ["docs/**"]
         ]);
         assert_eq!(evaluate(&snap, &criteria), evaluate(&snap, &criteria));
     }
+
+    #[test]
+    fn scope_gates_checks() {
+        use crate::core::level::Level;
+        let unscoped = Criterion::new("t", Level::Must, "test.present", &[]).unwrap();
+        let scoped = Criterion::new("t", Level::Must, "test.present", &["**/*.py"]).unwrap();
+        let snap = Snapshot::from_texts([("src/a.ts", "export const a = 1;\n")]);
+        // No tests, so an in-scope check fails rather than being n/a.
+        assert_eq!(evaluate_one(&snap, &unscoped).result, Some(0.0));
+        assert_eq!(
+            evaluate_one(&Snapshot::default(), &unscoped).result,
+            Some(0.0)
+        );
+        // Nothing matches `applies`, so the check does not run.
+        assert_eq!(evaluate_one(&snap, &scoped).result, None);
+    }
 }

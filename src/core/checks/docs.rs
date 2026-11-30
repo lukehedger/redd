@@ -79,7 +79,8 @@ fn reference(span: &str) -> Option<Reference> {
             .collect();
         return code_shaped(span).then_some(Reference::Ident(segs));
     }
-    if span.starts_with('@') || span.contains("://") || !PATH_CHARS.is_match(span) {
+    // Package names (`@scope/pkg`) and URLs fail PATH_CHARS.
+    if !PATH_CHARS.is_match(span) {
         return None;
     }
     let path = span.trim_start_matches("./").trim_end_matches('/');

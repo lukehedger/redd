@@ -194,4 +194,10 @@ mod registry_tests {
         assert_eq!(Outcome::ratio(0, 0).result, None);
         assert_eq!(Outcome::value(2.0).result, Some(1.0));
     }
+
+    #[test]
+    fn names_lists_every_check() {
+        assert_eq!(names().count(), REGISTRY.len());
+        assert!(names().any(|n| n == "test.present"));
+    }
 }

@@ -239,4 +239,69 @@ mod tests {
             ("Makefile", 4, "verify")
         );
     }
+
+    #[test]
+    fn a_target_body_ends_at_the_next_target() {
+        assert_eq!(
+            v(&[("Makefile", "verify:\n\tcargo test\nlint:\n\tcargo clippy\n")]),
+            Some(0.5)
+        );
+        assert_eq!(
+            v(&[(
+                "justfile",
+                "verify:\n    cargo test\nlint:\n    cargo clippy\n"
+            )]),
+            Some(0.5)
+        );
+        assert_eq!(
+            v(&[(
+                "Taskfile.yml",
+                "tasks:\n  verify:\n    cmds:\n      - go test ./...\n  lint:\n    cmds:\n      - go vet ./...\n"
+            )]),
+            Some(0.5)
+        );
+    }
+
+    #[test]
+    fn nox_and_deno_targets() {
+        assert_eq!(
+            v(&[(
+                "noxfile.py",
+                "@nox.session\ndef verify(session):\n    session.run('ruff', 'check')\n    session.run('pytest')\n"
+            )]),
+            Some(1.0)
+        );
+        assert_eq!(
+            v(&[(
+                "deno.json",
+                r#"{"tasks":{"check":"deno lint && deno test"}}"#
+            )]),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn json_and_toml_targets_carry_their_line() {
+        let s = Snapshot::from_texts([
+            (
+                "package.json",
+                "{\n  \"scripts\": {\n    \"verify\": \"eslint . && vitest\"\n  }\n}\n",
+            ),
+            (
+                "pyproject.toml",
+                "[project]\nname = \"x\"\n\n[tool.poe.tasks]\nverify = \"ruff check && pytest\"\n",
+            ),
+        ]);
+        let lines: Vec<(String, usize)> = verify_targets(&s)
+            .into_iter()
+            .map(|t| (t.path, t.line))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("package.json".to_string(), 3),
+                ("pyproject.toml".to_string(), 5)
+            ]
+        );
+    }
 }

@@ -133,11 +133,7 @@ fn json(f: &File) -> Option<Value> {
 }
 
 fn non_empty(v: Option<&Value>) -> bool {
-    match v {
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
-        _ => false,
-    }
+    v.and_then(Value::as_array).is_some_and(|a| !a.is_empty())
 }
 
 /// Plugins defined in the repo that ship hooks, by name, with their root.
@@ -359,9 +355,7 @@ impl OwnerRule {
         let p = pattern.trim_end_matches('/');
         let anchored = p.starts_with('/') || p.trim_start_matches('/').contains('/');
         let p = p.trim_start_matches('/');
-        let glob = if p.is_empty() || p == "*" {
-            "**".to_string()
-        } else if anchored {
+        let glob = if anchored {
             p.to_string()
         } else {
             format!("**/{p}")
@@ -373,7 +367,7 @@ impl OwnerRule {
             .compile_matcher();
         Some(OwnerRule {
             matcher,
-            dir_only: dir_only && glob != "**",
+            dir_only,
             owned,
         })
     }
@@ -587,5 +581,87 @@ mod tests {
             run("agents.rules_owned", &[], &[("README.md", "x")]).result,
             None
         );
+    }
+
+    #[test]
+    fn verify_command_in_a_fenced_block_counts() {
+        let fenced = "# Agents\n\nBefore you hand over:\n\n```sh\nmake verify\n```\n\n- a\n";
+        let o = run(
+            "agents.instructions",
+            &[],
+            &[("AGENTS.md", fenced), ("Makefile", MAKEFILE)],
+        );
+        assert_eq!(o.result, Some(1.0));
+    }
+
+    #[test]
+    fn empty_rules_and_unknown_sandboxes_do_not_count() {
+        let g = |text: &str| run("agents.guardrails", &[], &[(".claude/settings.json", text)]);
+        assert_eq!(g(r#"{"permissions":{"deny":[]}}"#).result, Some(0.0));
+        assert_eq!(g(r#"{"hooks":{"PreToolUse":{}}}"#).result, Some(0.0));
+        assert_eq!(g(r#"{"sandbox":{"enabled":true}}"#).result, Some(1.0));
+        let o = run(
+            "agents.guardrails",
+            &[],
+            &[(
+                ".codex/config.toml",
+                "sandbox_mode = \"danger-full-access\"\n",
+            )],
+        );
+        assert_eq!(
+            o.note.as_deref(),
+            Some("Codex sandbox is danger-full-access")
+        );
+        let o = run(
+            "agents.guardrails",
+            &[],
+            &[(".codex/config.toml", "model = \"x\"\n")],
+        );
+        assert_eq!(
+            o.note.as_deref(),
+            Some("harness config does not limit destructive actions")
+        );
+    }
+
+    #[test]
+    fn worktree_markers_outside_harness_files_do_not_count() {
+        let w = |files: &[(&str, &str)]| run("agents.worktree", &[], files).result;
+        assert_eq!(w(&[("docs/agents.md", "isolation: worktree\n")]), Some(0.0));
+        assert_eq!(
+            w(&[(
+                ".claude/agents/dev.md",
+                "---\nname: dev\n---\nUse a worktree.\n"
+            )]),
+            Some(0.0)
+        );
+        assert_eq!(w(&[(".claude/settings.json", "{}")]), Some(0.0));
+        assert_eq!(w(&[(".claude/hooks/guard.sh", "exit 0\n")]), Some(0.0));
+        assert_eq!(
+            w(&[(".claude/hooks/guard.sh", "git worktree list\n")]),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn partial_overlap_is_not_a_copy() {
+        let a = "Run make verify before every hand-over.\nKeep the core free of any I/O at all.\nNever commit secrets or .env files here.\nPrefer small pure functions in the core.\n";
+        let b = "Run make verify before every hand-over.\nClaude-specific: use the wren agent here.\nAsk before you run any AWS command at all.\n";
+        let o = run(
+            "agents.duplication",
+            &[],
+            &[("AGENTS.md", a), ("CLAUDE.md", b)],
+        );
+        assert_eq!(o.result, Some(0.0));
+    }
+
+    #[test]
+    fn codeowners_anchoring_and_directories() {
+        let r = |pattern: &str| OwnerRule::parse(pattern).unwrap();
+        assert!(r("docs/x.md @a").matches("docs/x.md"));
+        assert!(!r("docs/x.md @a").matches("sub/docs/x.md"));
+        assert!(!r("/AGENTS.md/ @a").matches("AGENTS.md"));
+        assert!(r("/AGENTS.md/ @a").matches("AGENTS.md/x.md"));
+        assert!(!r("*/ @a").matches("AGENTS.md"));
+        assert!(r("*/ @a").matches(".claude/settings.json"));
     }
 }

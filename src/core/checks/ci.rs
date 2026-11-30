@@ -193,4 +193,17 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn only_workflows_and_actions_are_scanned() {
+        let o = run(
+            "ci.pinned_actions",
+            &[],
+            &[(
+                "docs/example.yml",
+                "steps:\n  - uses: actions/checkout@v4\n",
+            )],
+        );
+        assert_eq!(o.result, None);
+    }
 }

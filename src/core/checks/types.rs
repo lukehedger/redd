@@ -13,10 +13,7 @@ const JS_EXTS: &[&str] = &["js", "jsx", "mjs", "cjs"];
 /// Tool config like `eslint.config.js` doesn't make a project a JS project.
 fn is_config_script(f: &File) -> bool {
     let name = f.name();
-    name.starts_with('.')
-        || name.contains(".config.")
-        || name.ends_with("rc.js")
-        || name.ends_with("rc.cjs")
+    name.starts_with('.') || name.contains(".config.")
 }
 
 fn squashed(f: &File) -> String {
@@ -214,6 +211,77 @@ mod tests {
                 (
                     "jsconfig.json",
                     "{ \"compilerOptions\": { \"checkJs\": true, \"strict\": true } }",
+                ),
+            ],
+        );
+        assert_eq!(o.result, Some(1.0));
+    }
+
+    #[test]
+    fn pyright_and_setup_cfg() {
+        let py = |name: &str, cfg: &str| run("types.strict", &[], &[("app.py", ""), (name, cfg)]);
+        assert_eq!(
+            py("pyrightconfig.json", "{ \"typeCheckingMode\": \"strict\" }").result,
+            Some(1.0)
+        );
+        assert_eq!(
+            py(
+                "pyproject.toml",
+                "[tool.basedpyright]\ntypeCheckingMode = \"all\"\n"
+            )
+            .result,
+            Some(1.0)
+        );
+        let o = py("pyrightconfig.json", "{ \"typeCheckingMode\": \"basic\" }");
+        assert_eq!(
+            o.note.as_deref(),
+            Some("type checking not strict for python")
+        );
+        let o = py("pyproject.toml", "[tool.pyright]\ninclude = [\"src\"]\n");
+        assert_eq!(
+            o.note.as_deref(),
+            Some("type checking not strict for python")
+        );
+        let o = py("setup.cfg", "[flake8]\nstrict = true\n");
+        assert_eq!(o.note.as_deref(), Some("no type checking for python"));
+        // Strict mypy does not make a lax pyright section strict, or the reverse.
+        let o = py(
+            "pyproject.toml",
+            "[tool.pyright]\n\n[tool.other]\nstrict = true\n",
+        );
+        assert_eq!(o.result, Some(0.0));
+    }
+
+    #[test]
+    fn dotfile_scripts_are_config() {
+        let o = run(
+            "types.strict",
+            &[],
+            &[("main.go", ""), (".eslintrc.cjs", "")],
+        );
+        assert_eq!(o.result, Some(1.0));
+    }
+
+    #[test]
+    fn only_tsconfig_and_jsconfig_set_strictness() {
+        let o = run(
+            "types.strict",
+            &[],
+            &[
+                ("web/app.ts", ""),
+                ("package.json", "{ \"strict\": true }"),
+                ("tsconfig-notes.md", "\"strict\": true"),
+            ],
+        );
+        assert_eq!(o.result, Some(0.0));
+        let o = run(
+            "types.strict",
+            &[],
+            &[
+                ("web/app.ts", ""),
+                (
+                    "tsconfig.base.json",
+                    "{ \"compilerOptions\": { \"strict\": true } }",
                 ),
             ],
         );

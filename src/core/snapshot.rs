@@ -97,14 +97,6 @@ impl Snapshot {
     pub fn scoped<'a>(&'a self, c: &'a Criterion) -> impl Iterator<Item = &'a File> + 'a {
         self.files().filter(move |f| c.applies_to(&f.path))
     }
-
-    pub fn len(&self) -> usize {
-        self.files.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
-    }
 }
 
 #[cfg(test)]
