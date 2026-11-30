@@ -1,0 +1,97 @@
+# redd built-in criteria set.
+#
+# This is a provisional starter set; the precise criteria will replace it
+# (SPEC §3). Each criterion names a `check` registered in src/core/checks.
+# Checks measure how far the described thing is present; NOT levels invert.
+
+[[criterion]]
+id        = "arch.functional-core"
+level     = "MUST"
+title     = "Imperative shell / functional core"
+statement = "Application MUST use the imperative shell/functional core pattern. All business logic and invariants live in the core, and the core does no I/O."
+rationale = "Agents can change pure code and test it without side effects."
+check     = "arch.functional_core"
+applies   = ["**/*.{rs,go,py,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+fix       = "Put business logic in a core/ (or domain/) module and move I/O out of it into shell adapters."
+
+[[criterion]]
+id        = "test.present"
+level     = "MUST"
+title     = "Automated tests"
+statement = "The repo MUST contain automated tests."
+rationale = "Without tests, agents cannot tell whether a change broke something."
+check     = "test.present"
+fix       = "Add tests next to the code they cover, or under tests/."
+
+[[criterion]]
+id        = "secrets.none"
+level     = "MUST NOT"
+title     = "No committed secrets"
+statement = "The repo MUST NOT contain credentials, tokens, private keys or .env files."
+rationale = "Agents read every file; committed secrets leak into prompts, logs and changes."
+check     = "secrets.committed"
+fix       = "Remove the secret, rotate it, and load it from the environment or a secret manager."
+
+[[criterion]]
+id        = "ci.present"
+level     = "SHOULD"
+title     = "CI runs the checks"
+statement = "The repo SHOULD run its tests and checks in CI on every change."
+rationale = "CI is the gate that catches what an agent missed before it ships."
+check     = "ci.present"
+fix       = "Add a CI workflow (e.g. .github/workflows/ci.yml) that runs the test suite."
+
+[[criterion]]
+id        = "agents.instructions"
+level     = "SHOULD"
+title     = "Agent instructions"
+statement = "The repo SHOULD tell agents how to build, test and work in it (AGENTS.md or CLAUDE.md)."
+rationale = "Agents follow written conventions far more reliably than inferred ones."
+check     = "agents.instructions"
+fix       = "Add an AGENTS.md at the root with build, test and style commands and project conventions."
+
+[[criterion]]
+id        = "tasks.one-command"
+level     = "SHOULD"
+title     = "One command to build and test"
+statement = "The repo SHOULD expose a single, discoverable command that builds and tests it."
+rationale = "Agents verify their work more often when checking is cheap and obvious."
+check     = "tasks.runner"
+fix       = "Add a Makefile or justfile with a `test` target, or a `test` script in package.json."
+
+[[criterion]]
+id        = "types.static"
+level     = "SHOULD"
+title     = "Static types"
+statement = "Code SHOULD be statically type-checked."
+rationale = "A type checker catches whole classes of agent mistakes before tests run."
+check     = "types.static"
+applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
+fix       = "Use TypeScript (or checkJs), and configure mypy or pyright for Python."
+
+[[criterion]]
+id        = "deps.lockfile"
+level     = "SHOULD"
+title     = "Locked dependencies"
+statement = "Each package manifest SHOULD have a committed lockfile."
+rationale = "Locked dependencies make builds reproducible, so agent results are too."
+check     = "deps.lockfile"
+fix       = "Commit the lockfile your package manager generates."
+
+[[criterion]]
+id        = "docs.readme"
+level     = "SHOULD"
+title     = "README"
+statement = "The repo SHOULD have a README at its root."
+rationale = "The README is where agents and humans look first for purpose and usage."
+check     = "docs.readme"
+fix       = "Add a README.md explaining what the project is and how to run it."
+
+[[criterion]]
+id        = "docs.adr"
+level     = "MAY"
+title     = "Architecture decision records"
+statement = "The repo MAY record architecture decisions under docs/adr/."
+rationale = "ADRs explain why the code is shaped as it is, so agents don't undo deliberate choices."
+check     = "docs.adr"
+fix       = "Record key decisions as short markdown files in docs/adr/."

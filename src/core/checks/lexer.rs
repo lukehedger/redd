@@ -1,0 +1,267 @@
+//! A small lexer that blanks out comments (and, where imports don't use
+//! strings, string literals) so checks don't match code-like text inside them.
+//! Line structure is preserved, so line numbers stay valid.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Rust,
+    /// JavaScript and TypeScript.
+    Js,
+    Go,
+    Python,
+}
+
+impl Lang {
+    pub fn of(path: &str) -> Option<Lang> {
+        let ext = path.rsplit('/').next()?.rsplit_once('.')?.1;
+        match ext {
+            "rs" => Some(Lang::Rust),
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Lang::Js),
+            "go" => Some(Lang::Go),
+            "py" | "pyi" => Some(Lang::Python),
+            _ => None,
+        }
+    }
+
+    /// JS and Go import modules by string, so their strings are kept.
+    fn keeps_strings(self) -> bool {
+        matches!(self, Lang::Js | Lang::Go)
+    }
+}
+
+struct Lexer {
+    c: Vec<char>,
+    i: usize,
+    out: String,
+}
+
+impl Lexer {
+    fn peek(&self, k: usize) -> Option<char> {
+        self.c.get(self.i + k).copied()
+    }
+
+    fn keep(&mut self) {
+        self.out.push(self.c[self.i]);
+        self.i += 1;
+    }
+
+    fn blank(&mut self) {
+        self.out
+            .push(if self.c[self.i] == '\n' { '\n' } else { ' ' });
+        self.i += 1;
+    }
+
+    fn emit(&mut self, keep: bool) {
+        if keep { self.keep() } else { self.blank() }
+    }
+
+    fn line_comment(&mut self) {
+        while self.i < self.c.len() && self.c[self.i] != '\n' {
+            self.blank();
+        }
+    }
+
+    fn block_comment(&mut self, nested: bool) {
+        let mut depth = 0;
+        while self.i < self.c.len() {
+            if self.peek(0) == Some('/') && self.peek(1) == Some('*') {
+                depth += 1;
+                self.blank();
+                self.blank();
+            } else if self.peek(0) == Some('*') && self.peek(1) == Some('/') {
+                depth -= 1;
+                self.blank();
+                self.blank();
+                if depth == 0 || !nested {
+                    return;
+                }
+            } else {
+                self.blank();
+            }
+        }
+    }
+
+    /// Consumes a string whose opening `quote` (of `qlen` chars) is at `i`.
+    fn string(&mut self, quote: &[char], escapes: bool, single_line: bool, keep: bool) {
+        for _ in 0..quote.len() {
+            self.keep();
+        }
+        while self.i < self.c.len() {
+            if self.c[self.i..].starts_with(quote) {
+                for _ in 0..quote.len() {
+                    self.keep();
+                }
+                return;
+            }
+            match self.c[self.i] {
+                '\\' if escapes => {
+                    self.emit(keep);
+                    if self.i < self.c.len() {
+                        self.emit(keep);
+                    }
+                }
+                '\n' if single_line => return,
+                _ => self.emit(keep),
+            }
+        }
+    }
+
+    fn prev_is_ident(&self) -> bool {
+        self.i > 0 && (self.c[self.i - 1].is_alphanumeric() || self.c[self.i - 1] == '_')
+    }
+
+    /// Rust raw string `r"…"`, `r#"…"#`, `br#"…"#` starting at `i`.
+    fn rust_raw_string(&mut self) -> bool {
+        if self.prev_is_ident() {
+            return false;
+        }
+        let mut j = self.i;
+        if self.c.get(j) == Some(&'b') {
+            j += 1;
+        }
+        if self.c.get(j) != Some(&'r') {
+            return false;
+        }
+        j += 1;
+        let hashes = self.c[j..].iter().take_while(|&&ch| ch == '#').count();
+        if self.c.get(j + hashes) != Some(&'"') {
+            return false;
+        }
+        let mut close = vec!['"'];
+        close.extend(std::iter::repeat_n('#', hashes));
+        while self.i <= j + hashes {
+            self.keep();
+        }
+        while self.i < self.c.len() {
+            if self.c[self.i..].starts_with(&close) {
+                for _ in 0..close.len() {
+                    self.keep();
+                }
+                return true;
+            }
+            self.blank();
+        }
+        true
+    }
+
+    /// Rust `'a'` / `'\n'` char literals; leaves lifetimes alone.
+    fn rust_quote(&mut self) {
+        let is_char = matches!(
+            (self.peek(1), self.peek(2)),
+            (Some('\\'), _) | (Some(_), Some('\''))
+        );
+        if is_char {
+            self.string(&['\''], true, true, false);
+        } else {
+            self.keep();
+        }
+    }
+}
+
+/// Returns `src` with comments blanked, and string contents blanked for
+/// languages that don't import by string.
+pub fn strip(src: &str, lang: Lang) -> String {
+    let mut lx = Lexer {
+        c: src.chars().collect(),
+        i: 0,
+        out: String::with_capacity(src.len()),
+    };
+    let keep = lang.keeps_strings();
+    while lx.i < lx.c.len() {
+        let (a, b) = (lx.c[lx.i], lx.peek(1));
+        match (lang, a, b) {
+            (Lang::Python, '#', _) => lx.line_comment(),
+            (Lang::Python, '"' | '\'', _) => {
+                if b == Some(a) && lx.peek(2) == Some(a) {
+                    lx.string(&[a, a, a], true, false, keep);
+                } else {
+                    lx.string(&[a], true, true, keep);
+                }
+            }
+            (Lang::Python, ..) => lx.keep(),
+            (_, '/', Some('/')) => lx.line_comment(),
+            (_, '/', Some('*')) => lx.block_comment(lang == Lang::Rust),
+            (Lang::Rust, 'r' | 'b', _) => {
+                if !lx.rust_raw_string() {
+                    lx.keep();
+                }
+            }
+            (Lang::Rust, '\'', _) => lx.rust_quote(),
+            (_, '"', _) => lx.string(&['"'], true, false, keep),
+            (Lang::Js, '\'', _) => lx.string(&['\''], true, true, keep),
+            (Lang::Js, '`', _) => lx.string(&['`'], true, false, keep),
+            (Lang::Go, '`', _) => lx.string(&['`'], false, false, keep),
+            (Lang::Go, '\'', _) => lx.string(&['\''], true, true, keep),
+            _ => lx.keep(),
+        }
+    }
+    lx.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_languages() {
+        assert_eq!(Lang::of("a/b.rs"), Some(Lang::Rust));
+        assert_eq!(Lang::of("x.tsx"), Some(Lang::Js));
+        assert_eq!(Lang::of("x.py"), Some(Lang::Python));
+        assert_eq!(Lang::of("main.go"), Some(Lang::Go));
+        assert_eq!(Lang::of("README.md"), None);
+        assert_eq!(Lang::of("Makefile"), None);
+    }
+
+    #[test]
+    fn rust_strips_comments_and_strings() {
+        let src = "let a = \"std::fs\"; // std::fs\n/* outer /* std::net */ still */ use x;\nlet r = r#\"std::env\"#;";
+        let out = strip(src, Lang::Rust);
+        assert!(!out.contains("std::"), "{out}");
+        assert!(out.contains("use x;"));
+        assert_eq!(out.lines().count(), 3);
+    }
+
+    #[test]
+    fn rust_lifetimes_and_chars() {
+        let out = strip(
+            "fn f<'a>(x: &'a str) -> char { '\"' }\nlet y = \"s\";",
+            Lang::Rust,
+        );
+        assert!(out.contains("fn f<'a>(x: &'a str)"));
+        assert!(out.contains("let y = \" \";"), "{out}");
+    }
+
+    #[test]
+    fn js_keeps_strings_but_not_comments() {
+        let out = strip(
+            "import fs from 'node:fs'; // import x from 'http'\nconst u = \"http://x\";",
+            Lang::Js,
+        );
+        assert!(out.contains("'node:fs'"));
+        assert!(!out.contains("'http'"));
+        assert!(out.contains("\"http://x\""));
+    }
+
+    #[test]
+    fn python_strings_and_comments() {
+        let out = strip(
+            "x = 'import os'  # import os\n\"\"\"\nimport sys\n\"\"\"\nimport re",
+            Lang::Python,
+        );
+        assert!(!out.contains("import os"));
+        assert!(!out.contains("import sys"));
+        assert!(out.contains("import re"));
+        assert_eq!(out.lines().count(), 5);
+    }
+
+    #[test]
+    fn go_raw_strings() {
+        let out = strip(
+            "s := `a \\` // a comment\nt := `// not a comment`\nimport \"os\"",
+            Lang::Go,
+        );
+        assert!(!out.contains("// a comment"));
+        assert!(out.contains("// not a comment"));
+        assert!(out.contains("import \"os\""));
+    }
+}
