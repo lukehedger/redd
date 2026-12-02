@@ -133,7 +133,8 @@ fn failing_must_caps_and_reports_evidence() {
     let v = json(dir.path(), &[]);
     assert_eq!(result(&v, "arch.functional-core"), 0.5);
     assert_eq!(v["capped"]["at"], 84);
-    assert_eq!(v["score"], 84);
+    // 83.5 / 86 = 97.1, scaled by the 84 cap = 81.6
+    assert_eq!(v["score"], 81);
     assert_eq!(v["tier"], "steady");
     let core = v["criteria"]
         .as_array()

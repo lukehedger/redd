@@ -7,7 +7,7 @@ is your repo ready for agents?
 ```
 $ redd ./my-repo
 
-  72%  Steady
+  80%  Steady
 
   ✗ MUST      arch.functional-core  0.60  I/O in core: src/core/billing.ts:41 (+1 more)
   ✗ SHOULD    test.property         0.00  no property-based tests
@@ -18,8 +18,8 @@ $ redd ./my-repo
 
   Score capped at 84: 1 MUST failing.
   Top fixes by score gain:
-    1. arch.functional-core  (+11)
-    2. test.property  (+4)
+    1. arch.functional-core  (+17)
+    2. test.property  (+2)
 ```
 
 ## Install

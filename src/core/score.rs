@@ -26,7 +26,7 @@ impl Cap {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Score {
-    /// Uncapped weighted score, 0–100.
+    /// Weighted score before any cap, 0–100.
     pub raw: f64,
     /// Final integer percentage.
     pub value: u32,
@@ -68,9 +68,12 @@ pub fn compute(results: &[(Level, Option<f64>)]) -> Score {
             zeroed,
         }),
     };
+    // A cap scales the raw score into 0..=cap rather than clamping it, so
+    // how far below full marks a capped repo sits still shows, and every
+    // fix still raises the score.
     let ceiling = cap.map_or(100.0, |c| f64::from(c.at));
     // The epsilon absorbs float error such as 84.99999999 for an exact 85.
-    let value = (raw.min(ceiling) + 1e-9).floor().clamp(0.0, 100.0) as u32;
+    let value = (raw * ceiling / 100.0 + 1e-9).floor().clamp(0.0, 100.0) as u32;
     Score {
         raw,
         value,
@@ -108,40 +111,71 @@ mod tests {
 
     #[test]
     fn one_partial_must_caps_at_84() {
-        // 5*0.99 + 2*1 + ... raw well above 84
+        // (4.95 + 40) / 45 = 99.89, scaled by 0.84 = 83.9
         let mut r = vec![(Must, Some(0.99))];
         r.extend(std::iter::repeat_n((Should, Some(1.0)), 20));
         let s = compute(&r);
-        assert!(s.raw > 84.0);
-        assert_eq!(s.value, 84);
+        assert_eq!(s.value, 83);
         assert_eq!(s.cap.unwrap().at, 84);
         assert_eq!(s.cap.unwrap().reason(), "1 MUST failing");
     }
 
     #[test]
     fn zero_must_caps_at_59() {
+        // 80 / 85 = 94.1, scaled by 0.59 = 55.5
         let mut r = vec![(MustNot, Some(0.0))];
         r.extend(std::iter::repeat_n((Should, Some(1.0)), 40));
         let s = compute(&r);
-        assert_eq!(s.value, 59);
+        assert_eq!(s.value, 55);
+        assert_eq!(s.cap.unwrap().at, 59);
         assert_eq!(s.cap.unwrap().reason(), "1 MUST failing, 1 at 0.0");
     }
 
     #[test]
     fn three_partial_musts_cap_at_59() {
+        // (13.5 + 80) / 95 = 98.4, scaled by 0.59 = 58.1
         let mut r = vec![(Must, Some(0.9)); 3];
         r.extend(std::iter::repeat_n((Should, Some(1.0)), 40));
         let s = compute(&r);
-        assert_eq!(s.value, 59);
+        assert_eq!(s.value, 58);
+        assert_eq!(s.cap.unwrap().at, 59);
         assert_eq!(s.cap.unwrap().reason(), "3 MUSTs failing");
     }
 
     #[test]
-    fn cap_reported_even_when_raw_is_lower() {
+    fn a_cap_scales_rather_than_clamps() {
+        // (3 + 2) / 7 = 71.4, scaled by 0.84 = 60.0
         let s = compute(&[(Must, Some(0.6)), (Should, Some(1.0))]);
-        // (3 + 2) / 7 = 71.4
-        assert_eq!(s.value, 71);
+        assert!((s.raw - 500.0 / 7.0).abs() < 1e-9);
+        assert_eq!(s.value, 60);
         assert_eq!(s.cap.unwrap().at, 84);
+    }
+
+    /// The default set has 14 MUSTs and 8 SHOULDs.
+    fn default_shape(musts_at_zero: usize, shoulds_at_zero: usize) -> Vec<(Level, Option<f64>)> {
+        let mut r = vec![(Must, Some(0.0)); musts_at_zero];
+        r.extend(vec![(Must, Some(1.0)); 14 - musts_at_zero]);
+        r.extend(vec![(Should, Some(0.0)); shoulds_at_zero]);
+        r.extend(vec![(Should, Some(1.0)); 8 - shoulds_at_zero]);
+        r
+    }
+
+    #[test]
+    fn capped_repos_keep_their_distance() {
+        // 71 / 86 = 82.6, scaled by 0.59 = 48.7
+        let three = compute(&default_shape(3, 0));
+        // 34 / 86 = 39.5, scaled by 0.59 = 23.3
+        let eight = compute(&default_shape(8, 6));
+        assert_eq!((three.value, eight.value), (48, 23));
+    }
+
+    #[test]
+    fn fixes_under_a_cap_still_count() {
+        // Fixing a SHOULD, or one of two zeroed MUSTs, used to gain nothing
+        // at 59.
+        let base = compute(&default_shape(2, 1)).value;
+        assert!(compute(&default_shape(2, 0)).value > base);
+        assert!(compute(&default_shape(1, 1)).value > base);
     }
 
     #[test]

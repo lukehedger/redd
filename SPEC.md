@@ -93,15 +93,17 @@ Weights:
 
 ```
 raw   = 100 × Σ(weight × result) / Σ(weight)     # over applicable criteria
-score = floor(min(raw, cap))
+score = floor(raw × cap / 100)
 cap   = 84 if any MUST result < 1.0
         59 if ≥ 3 MUST results < 1.0, or any MUST result == 0.0
         100 otherwise
 ```
 
+A cap scales the raw score into the range from 0 to the cap rather than clamping it. Repos under the same cap keep their distance from each other, and every fix still raises the score.
+
 The output is **one integer percentage**. The tier comes only from that score.
 
-A failed MUST caps the score, so a repo can never reach the top tier while any MUST fails.
+A failed MUST caps the score, so a repo can never reach the top tier while any MUST fails, and three failing MUSTs or one at 0.0 keep it in Not Yet.
 
 ## 5. Tiers
 
@@ -118,7 +120,7 @@ A failed MUST caps the score, so a repo can never reach the top tier while any M
 ```
 redd ./my-repo
 
-  72%  Steady
+  82%  Steady
 
   ✗ MUST    arch.functional-core     0.60  I/O in core: src/core/billing.ts:41
   ✓ SHOULD  test.property            1.00
@@ -127,7 +129,7 @@ redd ./my-repo
 
   Score capped at 84: 1 MUST failing.
   Top fixes by score gain:
-    1. arch.functional-core  (+11)
+    1. arch.functional-core  (+18)
 ```
 
 - Failures are listed first, sorted by level and then by how much fixing them would add to the score.
@@ -139,7 +141,7 @@ redd ./my-repo
 {
   "version": "2.0.0",
   "path": "/abs/path",
-  "score": 72,
+  "score": 82,
   "tier": "steady",
   "capped": { "at": 84, "reason": "1 MUST failing" },
   "criteria": [

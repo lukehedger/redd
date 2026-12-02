@@ -274,7 +274,7 @@ applies = ["docs/**"]
         let expected = "\
 redd ./my-repo
 
-  64%  Steady
+  54%  Not Yet
 
   ✗ MUST    arch.functional-core  0.50  I/O in core: src/core/billing.ts:2
   ✓ SHOULD  docs.architecture     1.00
@@ -282,7 +282,7 @@ redd ./my-repo
 
   Score capped at 84: 1 MUST failing.
   Top fixes by score gain:
-    1. arch.functional-core  (+36)
+    1. arch.functional-core  (+46)
 ";
         assert_eq!(out, expected);
     }
@@ -308,14 +308,14 @@ redd ./my-repo
         let v: serde_json::Value = serde_json::from_str(&json(&evaluate(&s, &c), "/abs")).unwrap();
         assert_eq!(v["version"], "2.0.0");
         assert_eq!(v["path"], "/abs");
-        assert_eq!(v["score"], 64);
-        assert_eq!(v["tier"], "steady");
+        assert_eq!(v["score"], 54);
+        assert_eq!(v["tier"], "not-yet");
         assert_eq!(v["capped"]["at"], 84);
         assert_eq!(v["capped"]["reason"], "1 MUST failing");
         assert_eq!(v["criteria"][0]["id"], "arch.functional-core");
         assert_eq!(v["criteria"][0]["result"], 0.5);
         assert_eq!(v["criteria"][0]["evidence"][0], "src/core/billing.ts:2");
         assert_eq!(v["criteria"][2]["result"], serde_json::Value::Null);
-        assert_eq!(v["top_fixes"][0]["gain"], 36);
+        assert_eq!(v["top_fixes"][0]["gain"], 46);
     }
 }

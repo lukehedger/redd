@@ -12,8 +12,9 @@ Use these terms exactly.
 - **Snapshot** - the read-only, in-memory view of a repo that checks run over.
 - **Outcome** - what a check returns: a result from `0.0` to `1.0`, or n/a, with evidence.
 - **Evidence** - the files and lines an outcome points at.
-- **Score** - the weighted average of all applicable results, capped by failing MUSTs and floored to an integer percentage.
-- **Cap** - the ceiling failing MUSTs put on the score.
+- **Raw score** - the weighted average of all applicable results, from 0 to 100.
+- **Score** - the raw score scaled by the cap and floored to an integer percentage.
+- **Cap** - the ceiling failing MUSTs put on the score. The raw score is scaled into the range from 0 to the cap, not clamped at it.
 - **Tier** - the band a score falls in: Ready, Steady or Not Yet.
 
 ## Invariants
@@ -27,3 +28,5 @@ Each invariant has a property test in `src/core/score.rs`.
 | A MUST result of 0.0, or three MUST results below 1.0, caps the score at 59. | `a_zeroed_or_third_failing_must_caps_at_59` |
 | Raising any result never lowers the score. | `raising_a_result_never_lowers_the_score` |
 | An n/a result has no effect on the score. | `na_results_do_not_count` |
+
+Because a cap scales rather than clamps, fixing a failing criterion under a cap still raises the score. `fixes_under_a_cap_still_count` pins the cases a clamp used to flatten.

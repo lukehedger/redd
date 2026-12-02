@@ -171,11 +171,11 @@ applies = ["docs/**"]
         assert_eq!(by_id("arch.functional-core").result, Some(0.5));
         // applies matches nothing → n/a.
         assert_eq!(by_id("docs.drift").result, None);
-        // (2 + 5 + 2.5) / 12 = 79.17, capped at 84 anyway.
-        assert_eq!(r.score.value, 79);
+        // (2 + 5 + 2.5) / 12 = 79.17, scaled by the 84 cap = 66.5.
+        assert_eq!(r.score.value, 66);
         assert_eq!(r.score.tier, Tier::Steady);
         assert_eq!(r.score.cap.unwrap().at, 84);
-        assert_eq!(by_id("arch.functional-core").gain, 100 - 79);
+        assert_eq!(by_id("arch.functional-core").gain, 100 - 66);
 
         let order: Vec<&str> = r.sorted().iter().map(|i| i.criterion.id.as_str()).collect();
         assert_eq!(
