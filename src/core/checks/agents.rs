@@ -44,6 +44,10 @@ const RULE_DIRS: &[&str] = &[
     ".github/instructions",
 ];
 
+/// Directories under `RULE_DIRS` that hold an agent's working notes, such as
+/// plans, rather than rules.
+const NOTE_DIRS: &[&str] = &[".claude/plans", ".cursor/plans"];
+
 const CODEOWNERS: &[&str] = &[
     ".github/CODEOWNERS",
     "CODEOWNERS",
@@ -389,6 +393,9 @@ fn is_rule_file(f: &File) -> bool {
             .iter()
             .any(|d| f.path.starts_with(&format!("{d}/"))))
         && f.name() != "settings.local.json"
+        && !NOTE_DIRS
+            .iter()
+            .any(|d| f.path.starts_with(&format!("{d}/")))
 }
 
 pub fn rules_owned(s: &Snapshot, c: &Criterion) -> Outcome {
@@ -566,6 +573,8 @@ mod tests {
                     ("AGENTS.md", "x"),
                     (".claude/settings.json", "{}"),
                     (".claude/settings.local.json", "{}"),
+                    (".claude/plans/ship.md", "x"),
+                    (".cursor/plans/ship.md", "x"),
                     (".github/CODEOWNERS", owners),
                 ],
             )
