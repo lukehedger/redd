@@ -43,7 +43,7 @@ An agent can work unsupervised only when it can check its own work and get the s
 | `docs.domain` | SHOULD | `DOMAIN.md` exists. |
 | `docs.no-drift` | MUST | Every path and code-shaped identifier in a code span in `ARCHITECTURE.md` and `DOMAIN.md` exists in the repo. |
 | `types.strict` | MUST | Every language in use is type-checked in strict mode. |
-| `lint.no-suppressions` | MUST NOT | Source files switch off the linter or type checker inline. |
+| `lint.no-suppressions` | MUST NOT | Source files switch off the linter or type checker inline without naming the rules and giving a reason in the tool's syntax. Blanket groups such as `clippy::all`, and `#[allow]`, `@ts-ignore` and `@ts-nocheck`, which cannot tell when they are stale, never count as justified. |
 | `test.present` | MUST | Automated tests exist. |
 | `test.property` | SHOULD | Property-based tests exist. |
 | `test.mutation` | SHOULD | A mutation tool is configured or run by CI or a task file. |

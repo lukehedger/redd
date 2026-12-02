@@ -81,12 +81,12 @@ fix       = "Set \"strict\": true in tsconfig.json, or strict mode in mypy or py
 [[criterion]]
 id        = "lint.no-suppressions"
 level     = "MUST NOT"
-title     = "No inline suppressions"
-statement = "Code MUST NOT switch off the linter or type checker inline (`@ts-ignore`, `eslint-disable`, `# type: ignore`, `# noqa`, `//nolint`, `#[allow(...)]`)."
+title     = "No unjustified inline suppressions"
+statement = "Code MUST NOT switch off the linter or type checker inline (`@ts-ignore`, `eslint-disable`, `# type: ignore`, `# noqa`, `//nolint`, `#[allow(...)]`) unless the suppression names the rules it switches off, none of them a blanket group, and gives a reason. `#[allow]`, `@ts-ignore` and `@ts-nocheck` never count as justified: use `#[expect]` and `@ts-expect-error`, which fail once they are no longer needed."
 rationale = "A suppression is how an agent gets a change through a check instead of fixing it."
 check     = "lint.suppressions"
 applies   = ["**/*.{rs,go,py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,svelte,astro}"]
-fix       = "Fix what the tool reports. If a rule is wrong for the repo, change it in the tool's config with a reason."
+fix       = "Fix what the tool reports. If one site really needs an exception, name the rule and give a reason in the tool's syntax: `#[expect(lint, reason = \"…\")]`, `@ts-expect-error <reason>`, `eslint-disable-next-line <rule> -- <reason>`, `biome-ignore <category>: <reason>`, `# noqa: <code> <reason>`, `# type: ignore[<code>] <reason>`, `//nolint:<linter> // <reason>`. If a rule is wrong for the repo, change it in the tool's config with a reason."
 
 [[criterion]]
 id        = "test.present"
