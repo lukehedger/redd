@@ -239,6 +239,18 @@ mod tests {
             check(".dependency-cruiser.json", r#"{"forbidden":[{}]}"#),
             Some(0.5)
         );
+        for prefix in ["//", "#", "*"] {
+            let commented = format!("{prefix} forbidden: [{{name: 'not a rule'}}]\nforbidden: []");
+            assert_eq!(
+                run(
+                    "arch.boundaries_enforced",
+                    &[],
+                    &[(".dependency-cruiser.js", &commented)]
+                )
+                .result,
+                Some(0.5)
+            );
+        }
         assert_eq!(
             check(
                 "eslint.config.js",
@@ -275,6 +287,16 @@ mod tests {
             ),
             Some(1.0)
         );
+        for text in [
+            "[importlinter]\ntype = layers",
+            "[other]\ntype = layers",
+            "[importlinter:contract:layers\ntype = layers",
+            "[importlinter:contract:layers]\ntype =",
+            "[importlinter:contract:layers]\nname = layers",
+            "[importlinter:contract:layers]\n[other]\ntype = layers",
+        ] {
+            assert_eq!(check(".importlinter", text), Some(0.5));
+        }
         assert_eq!(
             check(
                 "pyproject.toml",
