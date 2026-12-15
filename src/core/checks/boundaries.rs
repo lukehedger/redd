@@ -9,7 +9,7 @@ use crate::core::criteria::Criterion;
 use crate::core::snapshot::{File, Snapshot};
 
 static FORBIDDEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?s)\bforbidden\s*[:=]\s*\[\s*(?:\{|['"])"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?s)\bforbidden['"]?\s*[:=]\s*\[\s*\{\s*[^}\s]"#).unwrap());
 static ESLINT_RULE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)['"]boundaries/[^'"]+['"]\s*:\s*\[\s*(?:['"](?:error|warn)['"]|[12])\s*,\s*(?:\{\s*[^}\s]|\[\s*\{)|['"]import/no-restricted-paths['"]\s*:\s*\[\s*(?:['"](?:error|warn)['"]|[12])\s*,\s*\{[^}]*\bzones\s*['"]?\s*:\s*\[\s*\{"#).unwrap()
 });
@@ -226,6 +226,17 @@ mod tests {
                 ".dependency-cruiser.js",
                 "module.exports = { forbidden: [] }"
             ),
+            Some(0.5)
+        );
+        assert_eq!(
+            check(
+                ".dependency-cruiser.json",
+                r#"{"forbidden":[{"name":"layers"}]}"#
+            ),
+            Some(1.0)
+        );
+        assert_eq!(
+            check(".dependency-cruiser.json", r#"{"forbidden":[{}]}"#),
             Some(0.5)
         );
         assert_eq!(
