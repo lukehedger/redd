@@ -39,7 +39,9 @@ An agent can work unsupervised only when it can check its own work and get the s
 | `arch.functional-core` | MUST | A `core/`, `domain/` or `engine/` module exists and does no I/O. Awaiting anything counts as I/O, since a pure core has nothing to wait on. A `core/` folder under a UI folder such as `components/` is a group of components, not the core. |
 | `arch.deterministic-core` | MUST NOT | The core reads a clock, a random source or an ID generator. |
 | `arch.core-independent` | MUST NOT | The core imports first-party code from outside the core, including through tsconfig `paths` and `baseUrl` aliases. |
+| `arch.boundaries-enforced` | SHOULD | A boundary tool declares dependency rules, or a Rust workspace enforces core/shell crate dependencies. |
 | `docs.architecture` | MUST | `ARCHITECTURE.md` exists. |
+| `docs.anti-patterns-checked` | SHOULD | Rows in an architecture table with a "Caught by" column name an automated check rather than Review. n/a if no such table has rows. |
 | `docs.domain` | SHOULD | `DOMAIN.md` exists. |
 | `docs.no-drift` | MUST | Every path and code-shaped identifier in a code span in `ARCHITECTURE.md` and `DOMAIN.md` exists in the repo. |
 | `types.strict` | MUST | Every language in use is type-checked in strict mode. |
@@ -54,12 +56,15 @@ An agent can work unsupervised only when it can check its own work and get the s
 | `deps.lockfile` | SHOULD | Each package manifest has a committed lockfile. |
 | `secrets.none` | MUST NOT | Credentials, tokens, private keys or `.env` files are committed. |
 | `agents.instructions` | MUST | `AGENTS.md` or `CLAUDE.md` at the root names the verify command. |
+| `agents.review-instructions` | SHOULD | AI review instructions reference `ARCHITECTURE.md`, `DOMAIN.md` or `AGENTS.md`. |
 | `agents.single-source` | SHOULD NOT | Instruction files for different agents copy each other. |
 | `agents.guardrails` | MUST | Committed harness config limits destructive actions with permission rules, hooks or a sandbox. |
 | `agents.worktree-isolation` | SHOULD | Agents are made to work in a git worktree. |
 | `agents.rules-owned` | SHOULD | CODEOWNERS assigns every agent instruction and harness config file to an owner. |
 
 For `NOT` levels, "passes when" describes what the check detects, and the criterion passes when it is absent. Many checks give partial credit, such as the share of core files that do I/O. `--explain` shows the evidence behind each result.
+
+Boundary enforcement recognizes dependency-cruiser, ESLint boundary or restricted-path rules, Biome restricted imports, import-linter contracts, depguard rules, and Rust workspaces with a core crate and inward path dependencies. A supported config with no detected rules earns 0.5. Review instructions earn 0.5 if present without a named document, and 1.0 if they name one. Anti-pattern rows with `Review` or an empty "Caught by" cell are reported as evidence.
 
 Code checks read Rust, Go, Python, JavaScript and TypeScript, and the `<script>` blocks and Astro frontmatter of `.vue`, `.svelte` and `.astro` components. Generated files, such as `*.gen.ts` and files whose header says a tool wrote them, are skipped.
 

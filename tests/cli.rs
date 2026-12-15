@@ -64,7 +64,7 @@ fn good_repo() -> tempfile::TempDir {
         ("AGENTS.md", GOOD_AGENTS),
         (
             "ARCHITECTURE.md",
-            "# Architecture\n\nThe core lives in `src/core/billing.ts`.\n",
+            "# Architecture\n\nThe core lives in `src/core/billing.ts`.\n\n| Anti-pattern | Caught by |\n| --- | --- |\n| Wrong imports | Lint |\n",
         ),
         ("DOMAIN.md", "# Domain\n\nA bill has a `total`.\n"),
         ("Makefile", "verify:\n\tnpx biome lint\n\tnpm test\n"),
@@ -73,6 +73,10 @@ fn good_repo() -> tempfile::TempDir {
             "{\"scripts\":{\"test\":\"vitest\"},\"devDependencies\":{\"fast-check\":\"4.0.0\"}}",
         ),
         ("package-lock.json", "{}"),
+        (
+            ".dependency-cruiser.cjs",
+            "module.exports = { forbidden: [{ name: 'boundary' }] };",
+        ),
         (
             "tsconfig.json",
             "{ \"compilerOptions\": { \"strict\": true } }",
@@ -94,6 +98,10 @@ fn good_repo() -> tempfile::TempDir {
         (
             ".claude/settings.json",
             "{\"permissions\":{\"deny\":[\"Bash(rm -rf:*)\"]}}",
+        ),
+        (
+            ".claude/commands/review.md",
+            "Review against ARCHITECTURE.md.",
         ),
         (
             ".claude/agents/dev.md",
@@ -123,6 +131,32 @@ fn good_repo_scores_100() {
 }
 
 #[test]
+fn architecture_enforcement_and_review_are_reported() {
+    let dir = good_repo();
+    fs::write(
+        dir.path().join("ARCHITECTURE.md"),
+        "# Architecture\n| Anti-pattern | Caught by |\n| --- | --- |\n| First | Tests |\n| Second | Review |\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".claude/commands/review.md"),
+        "Review the changes.",
+    )
+    .unwrap();
+    let report = json(dir.path(), &[]);
+    assert_eq!(result(&report, "arch.boundaries-enforced"), 1.0);
+    assert_eq!(result(&report, "docs.anti-patterns-checked"), 0.5);
+    assert_eq!(result(&report, "agents.review-instructions"), 0.5);
+    let item = report["criteria"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "docs.anti-patterns-checked")
+        .unwrap();
+    assert_eq!(item["evidence"][0], "ARCHITECTURE.md:5");
+}
+
+#[test]
 fn failing_must_caps_and_reports_evidence() {
     let dir = good_repo();
     fs::write(
@@ -133,7 +167,7 @@ fn failing_must_caps_and_reports_evidence() {
     let v = json(dir.path(), &[]);
     assert_eq!(result(&v, "arch.functional-core"), 0.5);
     assert_eq!(v["capped"]["at"], 84);
-    // 83.5 / 86 = 97.1, scaled by the 84 cap = 81.6
+    // The failed MUST scales the otherwise nearly complete score by the 84 cap.
     assert_eq!(v["score"], 81);
     assert_eq!(v["tier"], "steady");
     let core = v["criteria"]

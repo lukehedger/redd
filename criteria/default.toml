@@ -10,6 +10,15 @@
 # ── Architecture ─────────────────────────────────────────────────────────────
 
 [[criterion]]
+id        = "arch.boundaries-enforced"
+level     = "SHOULD"
+title     = "Architecture boundaries enforced"
+statement = "Module and layer boundaries SHOULD be enforced by configured dependency rules or a layered Rust workspace."
+rationale = "Automated boundaries catch dependency violations before review."
+check     = "arch.boundaries_enforced"
+fix       = "Configure boundary rules with dependency-cruiser, ESLint, Biome, import-linter or depguard, or split Rust layers into crates."
+
+[[criterion]]
 id        = "arch.functional-core"
 level     = "MUST"
 title     = "Imperative shell / functional core"
@@ -47,6 +56,15 @@ statement = "The repo MUST have an ARCHITECTURE.md that states its structure and
 rationale = "Agents keep rules they can read. Unwritten rules erode one plausible change at a time."
 check     = "docs.architecture"
 fix       = "Add ARCHITECTURE.md: the layers, what each may import, and the rules agents must not break."
+
+[[criterion]]
+id        = "docs.anti-patterns-checked"
+level     = "SHOULD"
+title     = "Architecture anti-patterns checked"
+statement = "Architecture anti-patterns SHOULD be caught by automated checks rather than review alone."
+rationale = "Automated checks make architectural rules repeatable."
+check     = "docs.anti_patterns_checked"
+fix       = "Add automated checks for review-only rows in the architecture anti-pattern table."
 
 [[criterion]]
 id        = "docs.domain"
@@ -179,6 +197,15 @@ statement = "The repo MUST have AGENTS.md (or CLAUDE.md) at its root that names 
 rationale = "Agents follow written conventions far more reliably than inferred ones, and the verify command is the one they need most."
 check     = "agents.instructions"
 fix       = "Add an AGENTS.md at the root that names the verify command in a code span, such as `make verify`."
+
+[[criterion]]
+id        = "agents.review-instructions"
+level     = "SHOULD"
+title     = "AI review instructions"
+statement = "AI review instructions SHOULD direct reviewers to the architecture, domain or agent rules."
+rationale = "Reviewers need the repository's rules to catch issues that automated checks cannot."
+check     = "agents.review_instructions"
+fix       = "Add AI review instructions that reference ARCHITECTURE.md, DOMAIN.md or AGENTS.md."
 
 [[criterion]]
 id        = "agents.single-source"
