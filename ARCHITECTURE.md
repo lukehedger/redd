@@ -14,6 +14,14 @@ If a change genuinely needs a rule to change, update this document in the same c
 
 `redd` scores itself against these rules on every change, so a breach fails `make verify`.
 
+## Anti-patterns
+
+| Anti-pattern | Caught by |
+|---|---|
+| I/O or nondeterminism in the core | redd self-check |
+| Core imports the shell | redd self-check |
+| Scoring invariant changes | Property tests |
+
 ## Layout
 
 - `src/core/criteria.rs` parses TOML criteria into `Criterion` values.

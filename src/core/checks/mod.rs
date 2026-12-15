@@ -15,12 +15,14 @@ use super::snapshot::Snapshot;
 
 mod agents;
 mod arch;
+mod boundaries;
 mod ci;
 mod core_imports;
 mod deps;
 mod docs;
 pub mod lexer;
 mod lint;
+mod review;
 mod secrets;
 mod tasks;
 mod test_files;
@@ -133,14 +135,17 @@ const REGISTRY: &[(&str, Check)] = &[
     ("agents.duplication", agents::duplication),
     ("agents.guardrails", agents::guardrails),
     ("agents.instructions", agents::instructions),
+    ("agents.review_instructions", review::instructions),
     ("agents.rules_owned", agents::rules_owned),
     ("agents.worktree", agents::worktree),
+    ("arch.boundaries_enforced", boundaries::enforced),
     ("arch.functional_core", arch::functional_core),
     ("arch.nondeterminism", arch::nondeterminism),
     ("arch.outward_imports", core_imports::outward_imports),
     ("ci.pinned_actions", ci::pinned_actions),
     ("ci.verify", ci::verify),
     ("deps.lockfile", deps::lockfile),
+    ("docs.anti_patterns_checked", review::anti_patterns),
     ("docs.architecture", docs::architecture),
     ("docs.domain", docs::domain),
     ("docs.drift", docs::drift),
